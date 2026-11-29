@@ -57,6 +57,8 @@ struct MCPlayAreaRow: View {
                 kindButton("off", klT("Off", "Aus"), klT("no edge", "kein Rand"))
             }
             HStack(spacing: 8) {
+                Text(klT("At the edge", "Am Rand")).font(.caption).foregroundStyle(.white.opacity(0.8))
+                    .fixedSize()
                 edgeButton(KLRoomGuard.Mode.wall.rawValue, klT("Wall", "Wand"))
                 edgeButton(KLRoomGuard.Mode.room.rawValue, klT("Fade out", "Ausblenden"))
             }
@@ -120,7 +122,7 @@ struct MCPlayAreaRow: View {
     }
 
     private func edgeButton(_ tag: String, _ title: String) -> some View {
-        Button { mode = tag } label: { MCText(klT("At the edge: ", "Am Rand: ") + title, size: 16) }
+        Button { mode = tag } label: { MCText(title, size: 16) }
             .buttonStyle(MCButtonStyle(selected: mode == tag, height: 46))
             .accessibilityIdentifier("launcher.room.edge." + tag)
     }

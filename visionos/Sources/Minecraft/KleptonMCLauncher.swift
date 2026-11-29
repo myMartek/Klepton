@@ -1173,6 +1173,12 @@ struct MCLauncherView: View {
             && !roomFlow.active
     }
 
+    /// The launcher's height with every panel shown in full: logo 148, Account and
+    /// Play ~400, Immersive VR ~300, the Play button row ~100, spacing and padding.
+    static let minHeight: CGFloat = 1080
+    /// The window's size when it opens (KleptonApp's WindowGroup, Minecraft only).
+    static let windowHeight: CGFloat = 1100
+
     var body: some View {
         ZStack {
             MCBackdrop()
@@ -1181,11 +1187,11 @@ struct MCLauncherView: View {
                 HStack(alignment: .top, spacing: 20) {
                     MCPanel(title: "Account") { accountSection }
                         .frame(maxWidth: .infinity)
-                    // The Play panel's rows (Play, Play mode, Resolution, Turning,
-                    // Microphone) scroll inside the panel when the window is not
-                    // tall enough, instead of pushing launchRow (the lock sentence,
-                    // Play button and account footer) out of the window or forcing
-                    // the window taller. The strip below stays pinned.
+                    // The Play panel's rows (Play, Play mode, Microphone) fit the
+                    // window it opens at (MCLauncherView.minHeight). The scroll is
+                    // only the fallback for a window made smaller than that: the
+                    // owner reads anything cut off as broken (2026-11-29), so the
+                    // VR settings went into a panel of their own below.
                     MCPanel(title: "Play") {
                         ScrollView(.vertical) {
                             playSection
@@ -1198,6 +1204,7 @@ struct MCLauncherView: View {
                         .frame(width: 470)
                 }
                 .frame(maxHeight: .infinity)
+                vrPanel
                 launchRow
             }
             .padding(28)
@@ -1210,6 +1217,9 @@ struct MCLauncherView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
+        // Tall enough for the panels without scrolling (the window opens at
+        // MCLauncherView.windowHeight and cannot be made smaller than this).
+        .frame(minHeight: Self.minHeight)
         .sheet(isPresented: $showAbout) { MCAboutView() }
         .sheet(isPresented: $showPicture) { MCPictureSettings(locked: locked) }
         .onAppear {
@@ -1502,24 +1512,34 @@ struct MCLauncherView: View {
             Divider().overlay(Color.white.opacity(0.2))
             playModeRow
 
-            // The play area, as in every game (MCPlayArea.swift). Always here,
-            // greyed out in windowed play, so the panel does not jump.
-            Divider().overlay(Color.white.opacity(0.2))
-            MCPlayAreaRow(disabled: locked || model.playMode != .immersive || roomFlow.active,
-                          windowed: model.playMode != .immersive,
-                          onMeasure: onMeasureRoom)
-
-            if model.playMode == .immersive {
-                Divider().overlay(Color.white.opacity(0.2))
-                pictureRow
-
-                Divider().overlay(Color.white.opacity(0.2))
-                turningRow
-            }
-
             Divider().overlay(Color.white.opacity(0.2))
             micRow
         }
+    }
+
+    /// What applies to Immersive VR only, side by side under the two panels:
+    /// the play area (MCPlayArea.swift, as in every game), Picture, Turning.
+    /// Always shown and greyed out in windowed play, so nothing appears or
+    /// goes away when the play mode changes.
+    private var vrPanel: some View {
+        let windowed = model.playMode != .immersive
+        return MCPanel(title: "Immersive VR") {
+            HStack(alignment: .top, spacing: 24) {
+                MCPlayAreaRow(disabled: locked || windowed || roomFlow.active,
+                              windowed: windowed,
+                              onMeasure: onMeasureRoom)
+                    .frame(width: 440, alignment: .topLeading)
+                pictureRow
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .disabled(windowed)
+                    .opacity(windowed ? 0.5 : 1)
+                turningRow
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .opacity(windowed ? 0.5 : 1)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("launcher.vr")
     }
 
     /// Picture and performance, for immersive play: one button into this
@@ -1558,11 +1578,11 @@ struct MCLauncherView: View {
                     .accessibilityIdentifier("launcher.turning." + t.rawValue)
                 }
             }
-            .disabled(locked)
+            .disabled(locked || model.playMode != .immersive)
             Text((model.turning == .smooth
-                  ? "Smooth turns the world continuously while you hold the turn stick."
-                  : "Snap turns the world in 45° steps on each stick flick.")
-                 + " Applied to this account's Vivecraft settings each time you press Play; the turn stick itself is unchanged."
+                  ? "Smooth turns the world while you hold the turn stick."
+                  : "Snap turns the world in 45° steps per stick flick.")
+                 + " Set in this account's Vivecraft settings at each Play."
                  + (MCTurning.isRemembered ? "" : " Snap 45 is the default."))
                 .font(.caption).foregroundStyle(.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
