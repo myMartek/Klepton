@@ -1055,6 +1055,11 @@ struct MCLauncherView: View {
     var status: String
     var onLaunch: () -> Void
     var onDetails: () -> Void
+    /// The play area (MCPlayArea.swift): Measure room, the check's "Set up the
+    /// play area", and "Play stationary / seated" when there is none yet.
+    var onMeasureRoom: () -> Void = {}
+    var onSetUpRoom: () -> Void = {}
+    var onPlayStationary: () -> Void = {}
 
     @ObservedObject private var m = MSAAccounts.shared
     @ObservedObject private var model = MCLauncherModel.shared
@@ -1075,6 +1080,8 @@ struct MCLauncherView: View {
     /// Observed so the summary under the button follows the sheet.
     @ObservedObject private var rendering = KleptonRendering.shared
     @ObservedObject private var metalfx = KleptonMetalFX.shared
+    /// The room space (Measure room, the check before a start): Play waits while it is open.
+    @ObservedObject private var roomFlow = KLRoomFlow.shared
 
     private var locked: Bool { running || finished }
     /// A launch that did not go through: the boot thread ended without a game.
@@ -1088,6 +1095,7 @@ struct MCLauncherView: View {
     }
     private var canLaunch: Bool {
         !locked && accountsReady && model.micAnswered && playReady && !m.addBusy && m.rechecking == nil && !gateShut
+            && !roomFlow.active
     }
 
     var body: some View {
@@ -1419,6 +1427,13 @@ struct MCLauncherView: View {
             Divider().overlay(Color.white.opacity(0.2))
             playModeRow
 
+            // The play area, as in every game (MCPlayArea.swift). Always here,
+            // greyed out in windowed play, so the panel does not jump.
+            Divider().overlay(Color.white.opacity(0.2))
+            MCPlayAreaRow(disabled: locked || model.playMode != .immersive || roomFlow.active,
+                          windowed: model.playMode != .immersive,
+                          onMeasure: onMeasureRoom)
+
             if model.playMode == .immersive {
                 Divider().overlay(Color.white.opacity(0.2))
                 pictureRow
@@ -1544,6 +1559,7 @@ struct MCLauncherView: View {
             }
             if failed { failureCard }
             else if let why = refusal { refusalNote(why) }
+            MCRoomStatus(onSetUp: onSetUpRoom, onStationary: onPlayStationary)
             HStack(alignment: .center, spacing: 18) {
                 // Left: what the launch is doing (compact), or nothing when idle.
                 progressStrip

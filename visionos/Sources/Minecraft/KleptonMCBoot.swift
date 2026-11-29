@@ -376,6 +376,10 @@ struct MCBootView: View {
     // window: it is re-derived from C on every poll.
     @State private var showShell = false
     @ObservedObject private var launcher = MCLauncherModel.shared
+    /// The play area (MCPlayArea.swift): the room space's state, and what the
+    /// launcher says about the check before a start.
+    @ObservedObject private var roomFlow = KLRoomFlow.shared
+    @ObservedObject private var roomGate = MCRoomGate.shared
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
     @Environment(\.openWindow) private var openWindow
@@ -389,7 +393,36 @@ struct MCBootView: View {
             else {
                 MCLauncherView(running: running, finished: finished, succeeded: succeeded, status: status,
                                onLaunch: { launch() },
-                               onDetails: { NSLog("[launcher] diagnostics are available as an export") })
+                               onDetails: { NSLog("[launcher] diagnostics are available as an export") },
+                               onMeasureRoom: { openRoom(.setup) },
+                               onSetUpRoom: { openRoom(.check) },
+                               onPlayStationary: {
+                                   KLRoomGuard.setStyle(.stationary)
+                                   roomGate.missing = false
+                                   launchAfterRoom()
+                               })
+            }
+        }
+        // The room check before a start: recognised, or measured and saved, or
+        // stationary chosen on the card — and the game starts. As in the other
+        // games' start window (BootView): the room space is gone before the
+        // game's opens (opening one while the other was up failed and hung).
+        .onChange(of: roomFlow.phase) { _, phase in
+            switch phase {
+            case .done(let outcome):
+                guard roomFlow.purpose == .check else { return }
+                if outcome == .saved || outcome == .recognised || outcome == .stationary {
+                    roomGate.missing = false
+                    Task {
+                        await dismissImmersiveSpace()
+                        try? await Task.sleep(for: .milliseconds(300))
+                        launchAfterRoom()
+                    }
+                }
+            case .failed(let message):
+                roomGate.failed = message
+            default:
+                break
             }
         }
         .onAppear {
@@ -429,9 +462,52 @@ struct MCBootView: View {
         return true
     }
 
-    /// A person pressed Play: the launcher's choices first.
+    /// A person pressed Play: the play area first (Immersive VR only), then the
+    /// launcher's choices. The ownership gate comes before the room check, so a
+    /// refused account is not first walked through measuring the room.
     private func launch() {
         guard launchMayProceed("Play") else { return }
+        guard OwnershipGate.allowsLaunch() else {
+            OwnershipGate.recordRefusal()
+            return
+        }
+        roomGate.failed = ""
+        // A committed process keeps its mode (MCPlayMode.applied); that is the one that plays.
+        let mode = MCPlayMode.applied ?? launcher.playMode
+        guard MCRoomGate.applies(to: mode) else { launchAfterRoom(); return }
+        // Stationary needs no room: the circle is put round the player in the game.
+        if KLRoomGuard.style == .stationary {
+            NSLog("[room] Play: stationary play area — no room check")
+            launchAfterRoom()
+            return
+        }
+        if KLRoomStore.load().isEmpty {
+            roomGate.missing = true
+            NSLog("[room] Play: no play area measured yet — asked for one first")
+            return
+        }
+        openRoom(.check)
+    }
+
+    /// The room space: Measure room (.setup) or the check before a start (.check).
+    private func openRoom(_ purpose: KLRoomFlow.Purpose) {
+        guard !roomFlow.active, session.mayLaunch else { return }
+        roomGate.failed = ""
+        roomFlow.begin(purpose)
+        Task {
+            let r = await openImmersiveSpace(id: KLRoomFlow.spaceID)
+            NSLog("[room] openImmersiveSpace(room) -> \(r)")
+            if case .opened = r { return }
+            roomFlow.close()
+            roomGate.failed = klT("The room space could not be opened. Close the app and open it again.",
+                                  "Der Raum konnte nicht geöffnet werden. App schließen und wieder öffnen.")
+        }
+    }
+
+    /// Play once the play area is settled (or not wanted): the launcher's
+    /// choices, then the boot. Guarded again: the room check took seconds.
+    private func launchAfterRoom() {
+        guard launchMayProceed("Play (after the play area)") else { return }
         guard OwnershipGate.allowsLaunch() else {
             OwnershipGate.recordRefusal()
             return
