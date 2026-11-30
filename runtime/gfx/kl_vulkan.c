@@ -5516,6 +5516,343 @@ static void klvk_vin_pipeline_bound(void *cb, uint64_t pipeline) {
         klvk_vin_bindvb(cb, (uint32_t)k, (uint64_t)(uintptr_t)g_devs[0]->vin_buf, 0);
 }
 
+// ---------------------------------------------------------------------------
+// KL_VK_FSIN_FILL — a fragment shader input the vertex shader does not write.
+//
+// Vulkan lets a fragment shader read an input location the vertex shader
+// leaves unwritten (the value is undefined) and the Quest's driver takes it.
+// Metal does not compile such a pipeline: "Fragment input(s) `user(locnN)`
+// mismatching vertex shader output type(s) or not written by vertex shader",
+// MoltenVK answers VK_ERROR_INITIALIZATION_FAILED and the draws that use it are
+// left out. RUINSMAGUS (x6669173709823400, Unity 2020.3) has eight of these,
+// all variants of its k2/k2Particle effect shader, refused at its shader
+// warmup — so those particle effects never appear.
+//
+// So a pipeline MoltenVK has just refused is looked at once more: each
+// fragment input at a location the vertex shader has no output for is made a
+// private variable holding zero (the SPIR-V is rewritten: storage class
+// Private, a null initializer, its interface decorations dropped) and the
+// pipeline is created again with that fragment module. Zero is one of the
+// values "undefined" allows. Only locations the vertex stage does not write at
+// all are taken; a location it writes with another type stays refused, and
+// the log says which. A pipeline that compiled is never touched. Needs the
+// fragment modules' SPIR-V at pipeline time, so while this is on each
+// fragment module's code is kept until the guest destroys the module.
+// Default on for that title only.
+static int klvk_fsin_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        extern const char *kl_driver_target_name(void);
+        const char *t = kl_driver_target_name();
+        on = kl_env_on("KL_VK_FSIN_FILL", t && !strcmp(t, "x6669173709823400"));
+    }
+    return on;
+}
+// By shader module: a fragment module's code, or a vertex module's output
+// locations (and per location the component count it writes, 0 for unknown).
+typedef struct klvk_fsin_mod {
+    struct klvk_fsin_mod *next;
+    uint64_t key;
+    uint32_t *code; size_t nw;           // fragment modules
+    uint32_t outs; uint8_t comps[32];    // vertex modules
+    int vertex;
+} klvk_fsin_mod;
+#define KLVK_FSIN_BUCKETS 4096u
+static klvk_fsin_mod *g_fsin_tab[KLVK_FSIN_BUCKETS];
+static pthread_mutex_t g_fsin_mu = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t klvk_fsin_bucket(uint64_t key) {
+    return (uint32_t)((key >> 4) * 2654435761u) % KLVK_FSIN_BUCKETS;
+}
+// The execution model of the module's first entry point (0 Vertex, 4
+// Fragment), or -1.
+static int klvk_spirv_model(const uint32_t *code, size_t nw) {
+    if (!code || nw < 6 || code[0] != 0x07230203u) return -1;
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw || op == 54) break;
+        if (op == 15 && len >= 3) return (int)code[i + 1];
+        i += len;
+    }
+    return -1;
+}
+// The Input (sc 1) or Output (sc 3) variables of a module with a Location, as a
+// mask, and per location the components of a scalar/vector there (0: another
+// shape, which counts as present but of unknown type).
+static uint32_t klvk_spirv_io_locations(const uint32_t *code, size_t nw, uint32_t sc,
+                                        uint8_t comps[32]) {
+    memset(comps, 0, 32);
+    if (!code || nw < 6 || code[0] != 0x07230203u) return 0;
+    uint32_t bound = code[3], mask = 0;
+    if (!bound || bound > (1u << 22)) return 0;
+    struct { uint32_t loc, ptr; uint8_t n, builtin, scalar; } *id = calloc(bound, sizeof *id);
+    if (!id) return 0;
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw || op == 54) break;
+        const uint32_t *w = &code[i];
+        if (op == 71 && len >= 3 && w[1] < bound) {
+            if (w[2] == 30 && len >= 4) id[w[1]].loc = w[3] + 1;
+            if (w[2] == 11) id[w[1]].builtin = 1;
+        } else if ((op == 21 || op == 22) && len >= 3 && w[1] < bound) {
+            id[w[1]].n = 1; id[w[1]].scalar = 1;
+        } else if (op == 23 && len >= 4 && w[1] < bound && w[2] < bound && id[w[2]].scalar) {
+            id[w[1]].n = (uint8_t)w[3];
+        } else if (op == 32 && len >= 4 && w[1] < bound && w[3] < bound && w[2] == sc) {
+            id[w[1]].ptr = w[3] + 1;
+        } else if (op == 59 && len >= 4 && w[2] < bound && w[1] < bound && w[3] == sc) {
+            uint32_t loc = id[w[2]].loc, t = id[w[1]].ptr;
+            if (loc && loc - 1 < 32 && !id[w[2]].builtin) {
+                mask |= 1u << (loc - 1);
+                comps[loc - 1] = t ? id[t - 1].n : 0;
+            }
+        }
+        i += len;
+    }
+    free(id);
+    return mask;
+}
+static void klvk_fsin_put(uint64_t key, const uint32_t *code, size_t nw) {
+    if (key < 2) return;
+    int model = klvk_spirv_model(code, nw);
+    if (model != 0 && model != 4) return;
+    klvk_fsin_mod *m = calloc(1, sizeof *m);
+    if (!m) return;
+    m->key = key;
+    if (model == 0) {
+        m->vertex = 1;
+        m->outs = klvk_spirv_io_locations(code, nw, 3, m->comps);
+    } else {
+        m->code = malloc(nw * 4);
+        if (!m->code) { free(m); return; }
+        memcpy(m->code, code, nw * 4);
+        m->nw = nw;
+    }
+    uint32_t b = klvk_fsin_bucket(key);
+    pthread_mutex_lock(&g_fsin_mu);
+    m->next = g_fsin_tab[b];
+    g_fsin_tab[b] = m;
+    pthread_mutex_unlock(&g_fsin_mu);
+}
+static void klvk_fsin_del(uint64_t key) {
+    uint32_t b = klvk_fsin_bucket(key);
+    pthread_mutex_lock(&g_fsin_mu);
+    for (klvk_fsin_mod **p = &g_fsin_tab[b]; *p; p = &(*p)->next)
+        if ((*p)->key == key) {
+            klvk_fsin_mod *m = *p;
+            *p = m->next;
+            free(m->code);
+            free(m);
+            break;
+        }
+    pthread_mutex_unlock(&g_fsin_mu);
+}
+// A copy of what is kept for `key` (code is malloc'd for the caller), or 0.
+static int klvk_fsin_get(uint64_t key, klvk_fsin_mod *out) {
+    int hit = 0;
+    uint32_t b = klvk_fsin_bucket(key);
+    pthread_mutex_lock(&g_fsin_mu);
+    for (klvk_fsin_mod *m = g_fsin_tab[b]; m; m = m->next)
+        if (m->key == key) {
+            *out = *m;
+            out->next = NULL;
+            if (m->code) {
+                out->code = malloc(m->nw * 4);
+                if (out->code) memcpy(out->code, m->code, m->nw * 4);
+                else out->nw = 0;
+            }
+            hit = 1;
+            break;
+        }
+    pthread_mutex_unlock(&g_fsin_mu);
+    return hit;
+}
+// The fragment module with every Input variable at a location in `drop` made a
+// zero-initialised Private variable. NULL when the shape is not one this
+// knows (an access chain into such an input, a decoration group naming it,
+// an input that is not at a single location), with *why saying so.
+static uint32_t *klvk_spirv_fsin_private(const uint32_t *code, size_t nw, uint32_t drop,
+                                         size_t *out_nw, uint32_t *done, const char **why) {
+    *done = 0; *why = "not SPIR-V";
+    if (!code || nw < 6 || code[0] != 0x07230203u) return NULL;
+    uint32_t bound = code[3], version = code[1];
+    if (!bound || bound > (1u << 22)) return NULL;
+    struct { uint32_t loc, ptr_in, ptr_priv, pointee, drop, null; uint8_t builtin; } *id =
+        calloc(bound, sizeof *id);
+    if (!id) { *why = "out of memory"; return NULL; }
+    // Pass 1: decorations, pointer types, which Input variables go.
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw) break;
+        const uint32_t *w = &code[i];
+        if (op == 71 && len >= 3 && w[1] < bound) {
+            if (w[2] == 30 && len >= 4) id[w[1]].loc = w[3] + 1;
+            if (w[2] == 11) id[w[1]].builtin = 1;
+        } else if (op == 32 && len >= 4 && w[1] < bound && w[3] < bound) {
+            if (w[2] == 1) { id[w[1]].ptr_in = 1; id[w[1]].pointee = w[3]; }
+            if (w[2] == 6 && !id[w[3]].ptr_priv) id[w[3]].ptr_priv = w[1];
+        } else if (op == 59 && len >= 4 && w[1] < bound && w[2] < bound && w[3] == 1) {
+            uint32_t loc = id[w[2]].loc;
+            if (loc && loc - 1 < 32 && (drop >> (loc - 1) & 1) && !id[w[2]].builtin && id[w[1]].ptr_in)
+                id[w[2]].drop = 1;
+        }
+        i += len;
+    }
+    // Pass 2: refuse shapes this rewrite does not cover.
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw) break;
+        const uint32_t *w = &code[i];
+        if ((op == 65 || op == 66 || op == 67 || op == 70) && len >= 4 && w[3] < bound && id[w[3]].drop) {
+            *why = "an access chain into the input"; free(id); return NULL;
+        }
+        if (op == 74 && len >= 2) {
+            for (uint32_t k = 2; k < len; k++)
+                if (w[k] < bound && id[w[k]].drop) { *why = "a decoration group on the input"; free(id); return NULL; }
+        }
+        i += len;
+    }
+    uint32_t nd = 0, nb = bound;
+    for (uint32_t v = 0; v < bound; v++)
+        if (id[v].drop) nd++;
+    if (!nd) { *why = "no input at those locations"; free(id); return NULL; }
+    // New ids: a Private pointer type and a null constant per pointee type.
+    uint32_t *o = malloc((nw + nd * 8) * 4);
+    if (!o) { *why = "out of memory"; free(id); return NULL; }
+    size_t on = 0;
+    memcpy(o, code, 5 * 4); on = 5;
+    // Which pointee types need new declarations, emitted right after the
+    // Input pointer type that names them (the pointee is declared before it).
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw) break;
+        const uint32_t *w = &code[i];
+        if (op == 71 || op == 72 || op == 332 || op == 5632) {
+            // Drop every decoration on a variable that goes (Location,
+            // Component, interpolation qualifiers are meaningless on Private).
+            if (len >= 2 && w[1] < bound && id[w[1]].drop) { i += len; continue; }
+        }
+        if (op == 15 && len >= 4 && version < 0x00010400u) {
+            // OpEntryPoint: the interface lists only Input/Output before 1.4.
+            size_t at = on;
+            uint32_t k = 3;
+            // skip the name (a nul-terminated string in words)
+            while (k < len) { uint32_t s = w[k++]; if (!(s & 0xff000000u) || !(s & 0xff0000u) || !(s & 0xff00u) || !(s & 0xffu)) break; }
+            memcpy(&o[on], w, k * 4); on += k;
+            for (; k < len; k++)
+                if (!(w[k] < bound && id[w[k]].drop)) o[on++] = w[k];
+            o[at] = ((uint32_t)(on - at) << 16) | 15u;
+            i += len;
+            continue;
+        }
+        if (op == 59 && len >= 4 && w[2] < bound && id[w[2]].drop) {
+            uint32_t pt = id[w[1]].pointee;
+            o[on++] = (5u << 16) | 59u;
+            o[on++] = id[pt].ptr_priv;
+            o[on++] = w[2];
+            o[on++] = 6;                    // Private
+            o[on++] = id[pt].null;
+            (*done) |= 1u << (id[w[2]].loc - 1);
+            i += len;
+            continue;
+        }
+        memcpy(&o[on], w, len * 4); on += len;
+        if (op == 32 && len >= 4 && w[2] == 1 && w[3] < bound) {
+            // An Input pointer type: if a variable that goes uses it, declare
+            // the Private twin and a null of the pointee here, once.
+            uint32_t pt = w[3];
+            int used = 0;
+            for (size_t j = 5; j < nw && !used; ) {
+                uint32_t l2 = code[j] >> 16, o2 = code[j] & 0xffffu;
+                if (!l2 || j + l2 > nw) break;
+                if (o2 == 59 && l2 >= 4 && code[j + 1] == w[1] && code[j + 2] < bound && id[code[j + 2]].drop) used = 1;
+                j += l2;
+            }
+            if (used) {
+                if (!id[pt].ptr_priv) {
+                    id[pt].ptr_priv = nb++;
+                    o[on++] = (4u << 16) | 32u; o[on++] = id[pt].ptr_priv; o[on++] = 6; o[on++] = pt;
+                }
+                if (!id[pt].null) {
+                    id[pt].null = nb++;
+                    o[on++] = (3u << 16) | 46u; o[on++] = pt; o[on++] = id[pt].null;
+                }
+            }
+        }
+        i += len;
+    }
+    free(id);
+    o[3] = nb;
+    *out_nw = on;
+    *why = NULL;
+    return o;
+}
+static VkResult VKAPI_CALL klvk_CreateShaderModule0(VkDevice dev,
+        const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *alloc,
+        VkShaderModule *out);
+// One pipeline MoltenVK refused, once more with the fragment inputs nobody
+// writes made zero.
+static void klvk_fsin_retry(PFN_vkCreateGraphicsPipelines real, VkDevice dev, VkPipelineCache cache,
+        const VkGraphicsPipelineCreateInfo *ci, const VkAllocationCallbacks *alloc, VkPipeline *out) {
+    static unsigned said, fixed;
+    int vk = -1, fk = -1;
+    for (uint32_t k = 0; k < ci->stageCount && ci->pStages; k++) {
+        if (ci->pStages[k].stage == VK_SHADER_STAGE_VERTEX_BIT) vk = (int)k;
+        if (ci->pStages[k].stage == VK_SHADER_STAGE_FRAGMENT_BIT) fk = (int)k;
+    }
+    if (vk < 0 || fk < 0 || ci->stageCount != 2) return;   // tessellation/geometry: not this case
+    klvk_fsin_mod vm = {0}, fm = {0};
+    int hv = klvk_fsin_get((uint64_t)(uintptr_t)ci->pStages[vk].module, &vm) && vm.vertex;
+    int hf = klvk_fsin_get((uint64_t)(uintptr_t)ci->pStages[fk].module, &fm) && fm.code;
+    if (!hv || !hf) {
+        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 16)
+            VKI("CreateGraphicsPipelines: a refused pipeline KL_VK_FSIN_FILL cannot look at "
+                "(vertex module %s, fragment module %s)\n", hv ? "known" : "unknown", hf ? "known" : "unknown");
+        free(fm.code);
+        return;
+    }
+    uint8_t fc[32];
+    uint32_t ins = klvk_spirv_io_locations(fm.code, fm.nw, 1, fc);
+    uint32_t miss = ins & ~vm.outs, odd = 0;
+    for (uint32_t l = 0; l < 32; l++)
+        if ((ins & vm.outs) >> l & 1 && fc[l] && vm.comps[l] && fc[l] > vm.comps[l]) odd |= 1u << l;
+    const char *why = "every input it reads is written by the vertex shader";
+    size_t nn = 0;
+    uint32_t done = 0;
+    uint32_t *nc = miss ? klvk_spirv_fsin_private(fm.code, fm.nw, miss, &nn, &done, &why) : NULL;
+    free(fm.code);
+    if (!nc) {
+        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 16)
+            VKI("CreateGraphicsPipelines: a refused pipeline is not one KL_VK_FSIN_FILL can help: %s "
+                "(fragment reads %#x, vertex writes %#x, wider reads than writes at %#x)\n",
+                why, ins, vm.outs, odd);
+        return;
+    }
+    VkShaderModuleCreateInfo mci = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                     .codeSize = nn * 4, .pCode = nc };
+    VkShaderModule mod = VK_NULL_HANDLE;
+    VkResult mr = klvk_CreateShaderModule0(dev, &mci, alloc, &mod);
+    free(nc);
+    if (mr != VK_SUCCESS || !mod) {
+        if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 16)
+            VKI("CreateGraphicsPipelines: KL_VK_FSIN_FILL's rewritten fragment module was refused (%d)\n", (int)mr);
+        return;
+    }
+    VkPipelineShaderStageCreateInfo st[2];
+    memcpy(st, ci->pStages, sizeof st);
+    st[fk].module = mod;
+    VkGraphicsPipelineCreateInfo c = *ci;
+    c.pStages = st;
+    VkResult r = real(dev, cache, 1, &c, alloc, out);
+    PFN_vkDestroyShaderModule dsm = (PFN_vkDestroyShaderModule)real_gdpa(dev, "vkDestroyShaderModule");
+    if (dsm) dsm(dev, mod, alloc);   // the pipeline keeps what it compiled
+    unsigned k = r == VK_SUCCESS && *out ? __atomic_add_fetch(&fixed, 1, __ATOMIC_RELAXED) : 0;
+    if (__atomic_fetch_add(&said, 1, __ATOMIC_RELAXED) < 16 || (k && !(k % 50)))
+        VKI("CreateGraphicsPipelines: KL_VK_FSIN_FILL — fragment input(s) at %#x the vertex shader "
+            "does not write made zero: %s (%u pipeline(s) rescued so far)\n",
+            done, r == VK_SUCCESS && *out ? "created" : "still refused", k);
+    if (r != VK_SUCCESS) *out = VK_NULL_HANDLE;
+}
+
 static VkResult VKAPI_CALL klvk_CreateGraphicsPipelines0(VkDevice dev,
         VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *ci,
         const VkAllocationCallbacks *alloc, VkPipeline *out) {
@@ -5725,6 +6062,14 @@ static VkResult VKAPI_CALL klvk_CreateGraphicsPipelines0(VkDevice dev,
         uint32_t left = 0;
         for (uint32_t i = 0; i < n; i++) {
             if (!out[i]) klvk_vin_retry(real, dev, cache, &use[i], alloc, &out[i]);
+            if (!out[i]) left++;
+        }
+        if (!left) r = VK_SUCCESS;
+    }
+    if (r < 0 && real && use && out && klvk_fsin_on()) {
+        uint32_t left = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!out[i]) klvk_fsin_retry(real, dev, cache, &use[i], alloc, &out[i]);
             if (!out[i]) left++;
         }
         if (!left) r = VK_SUCCESS;
@@ -6841,6 +7186,7 @@ static void VKAPI_CALL klvk_DestroyShaderModule(VkDevice dev, uint64_t mod, cons
     klvk_ap_drain();
     if (klvk_vi_mod_hold(mod)) return;   // a deferred pipeline still needs it, and its input types (klvk_vi_*)
     if (klvk_vin_on()) klvk_vin_del(g_vin_mod, mod);
+    if (klvk_fsin_on()) klvk_fsin_del(mod);
     if (real) real(dev, mod, alloc);
 }
 static void VKAPI_CALL klvk_DestroyPipelineLayout(VkDevice dev, uint64_t layout, const VkAllocationCallbacks *alloc) {
@@ -10416,6 +10762,8 @@ static VkResult VKAPI_CALL klvk_CreateShaderModule(VkDevice dev,
         if (memmem(ci->pCode, ci->codeSize, sfk, sizeof sfk - 1))
             klvk_handle_set_add(g_sf_mod, (uint64_t)(uintptr_t)*out);
     }
+    if (r == VK_SUCCESS && out && ci && ci->pCode && !(ci->codeSize & 3u) && klvk_fsin_on())
+        klvk_fsin_put((uint64_t)(uintptr_t)*out, ci->pCode, ci->codeSize / 4);
     if (r == VK_SUCCESS && out && ci && ci->pCode && klvk_fs_on())
         klvk_fs_put(g_fs_mod, (uint64_t)(uintptr_t)*out, klvk_fnv(ci->pCode, ci->codeSize));
     free(nokill);

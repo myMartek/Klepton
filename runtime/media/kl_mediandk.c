@@ -374,8 +374,14 @@ static int klm_extractor_enabled(void) {
         // run ends at "object pool exhausted" and an abort (device log,
         // 2026-11-17). Let the clip reach the decoder so the retry stops.
         int mixture = target && !strcmp(target, "x4691626700899382");
+        // RUINSMAGUS (Unity 2020.3, Vulkan) shows clips on panels in its
+        // tutorial: refused, they stay black and its VideoPlayers reopen them
+        // the way Mixture's do (2,343 "Error opening extractor: -10002" in an
+        // 11-minute run, each pinning SurfaceTexture listener proxies). Let
+        // the clips reach the decoder.
+        int ruins = target && !strcmp(target, "x6669173709823400");
         int default_on = g_video_default > 0 ? 1 : shave ? 0
-                       : (iss || gundam || mixture) ? 1 : !vk;
+                       : (iss || gundam || mixture || ruins) ? 1 : !vk;
         on = kl_env_on("KL_MEDIA_EXTRACTOR", default_on);
         if (on && vk)
             fprintf(stderr, "  [media] video is enabled for this Vulkan "

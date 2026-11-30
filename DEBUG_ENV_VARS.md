@@ -65,6 +65,18 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   `Sentry.getCurrentHub` after its splash) and `x1540210` (the same game as
   Steam ships it, whose breadcrumbs otherwise fill the field-write table in
   the first level), else 0 — the stop by name.
+- `KL_JNI_STUB_BUGSNAG=0|1` — (`runtime/kl_jni.c`) answer the calls into
+  `com/bugsnag/…`, the Bugsnag crash reporter's Android SDK, as an SDK that
+  was never started — but a constructor, a method returning a Bugsnag class
+  and a static field of a Bugsnag class hand out a real, empty object instead
+  of NULL, because Unity asks every object argument for
+  `getClass().getName()` (an object result or field Unity spells as
+  `Ljava/lang/Object;` gets one too). Strings, collections and primitives answer
+  zero/NULL/void; the first
+  64 are named in the log. Default 1 for `x6669173709823400` (RUINSMAGUS,
+  whose bugsnag-unity otherwise throws a NullReferenceException in
+  `ApplicationEntryPoint.Initialize` and leaves the game black after its
+  logo), else 0.
 - `KL_MP14_TRACE=1` — (`runtime/jni/kl_jni_ue4.c`) name the first few hundred
   calls a guest makes on UE4's `MediaPlayer14` (position, frame fetch, playing,
   complete, resolution change, start/pause/seek), each with the thread it came
@@ -2089,6 +2101,16 @@ puts the camera on the ground with its hands underneath it.
   Quest) and lit as the wrong room — lighter steps along the window in the VR
   tutorial's third room and along shadow edges. Default 1 for
   `x8012387035448196`, else 0.
+- `KL_VK_FSIN_FILL=0|1` — (`runtime/gfx/kl_vulkan.c`) a graphics pipeline
+  MoltenVK refuses because its fragment shader reads an input location the
+  vertex shader does not write ("Fragment input(s) `user(locnN)` mismatching
+  vertex shader output type(s) or not written by vertex shader") is created
+  again with those fragment inputs rewritten as private variables holding
+  zero. A location the vertex shader writes with another type stays refused,
+  and the log names it. Pipelines that compile are untouched; while it is on,
+  each fragment module's SPIR-V is kept until the guest destroys the module.
+  Default 1 for `x6669173709823400` (RUINSMAGUS: eight variants of its
+  `k2/k2Particle` effect shader, refused at its shader warmup), else 0.
 - `KL_VK_SUBPASS_MS_SAMPLE=0|1` — a fragment shader that reads a
   MULTISAMPLED subpass input (OpTypeImage Dim=SubpassData MS=1) with a bare
   subpassLoad — an OpImageRead with no Sample operand, which the spec forbids
