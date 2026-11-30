@@ -1796,6 +1796,87 @@ static int klj_drop_sentry(const klj_wanted *w) {
     return 1;
 }
 
+// The Bugsnag crash reporter's Android SDK. RUINSMAGUS (x6669173709823400)
+// ships bugsnag-unity, which builds its com.bugsnag.android.Configuration
+// inside ApplicationEntryPoint.Initialize, before the game's own startup
+// sequence. Answering zero (KL_JNI_SOFT_UNKNOWN) is not enough there: the
+// constructors that take arguments (Configuration(String),
+// EndpointConfiguration(String,String)) came back NULL, and Unity's
+// AndroidJavaObject marshalling asks every object ARGUMENT for
+// getClass().getName() to build the signature — on NULL that is a C#
+// NullReferenceException, Initialize never finished, and the game sat on a
+// black screen after its logo. So here a Bugsnag constructor, a Bugsnag
+// method whose return type is a Bugsnag class, and a static field of a Bugsnag
+// class (enum constants) hand out a real, empty object of that class;
+// everything else answers zero/NULL/void as before. Unity's AndroidJavaObject
+// spells every object result and field as Ljava/lang/Object; — so
+// BreadcrumbType.valueOf(...) and the Client.sessionTracker field, which
+// bugsnag-unity calls into right after building its Client, arrive that way
+// and are answered with an empty object too (valueOf with one of its own
+// class, everything else with a com/bugsnag/klepton/Stub, whose calls land
+// here again). Strings, collections and primitives stay zero/NULL.
+// No SDK runs and nothing is sent anywhere. KL_JNI_STUB_BUGSNAG=0 restores
+// the plain zero answers, =1 tries the stub elsewhere.
+static int klj_bugsnag_class_of(const klj_wanted *w, const char *type,
+                                char *out, size_t cap) {
+    if (strcmp(type, "Ljava/lang/Object;") == 0) {
+        snprintf(out, cap, "%s", strcmp(w->name, "valueOf") == 0 && w->kind == 'M'
+                                 ? w->cls : "com/bugsnag/klepton/Stub");
+        return 1;
+    }
+    if (strncmp(type, "Lcom/bugsnag/", 13) != 0) return 0;
+    const char *end = strchr(type, ';');
+    if (!end) return 0;
+    size_t n = (size_t)(end - type - 1);
+    if (n >= cap) return 0;
+    memcpy(out, type + 1, n);
+    out[n] = 0;
+    return 1;
+}
+
+static int klj_stub_bugsnag(const klj_wanted *w, klj_val *out) {
+    if (strncmp(w->cls, "com/bugsnag/", 12) != 0) return 0;
+    static int on = -1;
+    if (on < 0) {
+        const char *t = kl_driver_target_name();
+        on = kl_env_on("KL_JNI_STUB_BUGSNAG", t && strcmp(t, "x6669173709823400") == 0);
+    }
+    if (!on) return 0;
+    *out = (klj_val){0};
+    char cls[224];
+    const char *what = "answered zero";
+    if (w->kind == 'm' || w->kind == 'M') {
+        const char *ret = strchr(w->sig, ')');
+        if (strcmp(w->name, "<init>") == 0) {
+            out->l = kl_jni_new_object(w->cls);
+            what = "fresh empty object";
+        } else if (ret && klj_bugsnag_class_of(w, ret + 1, cls, sizeof cls)) {
+            out->l = kl_jni_new_object(cls);
+            what = "fresh empty object";
+        }
+    } else if (w->kind == 'f' && klj_bugsnag_class_of(w, w->sig, cls, sizeof cls)) {
+        out->l = kl_jni_new_object(cls);
+        what = "fresh empty object";
+    } else if (w->kind == 'F' && klj_bugsnag_class_of(w, w->sig, cls, sizeof cls)) {
+        // One distinct, stable object per constant, as a Java enum has.
+        static void *consts[KLJ_MAX_WANTED];
+        size_t idx = (size_t)(w - g_wanted);
+        if (!consts[idx]) {
+            consts[idx] = kl_jni_new_object(cls);
+            klj_as_object(consts[idx])->pinned = 1;
+        }
+        out->l = consts[idx];
+        what = "pinned constant object";
+    }
+    static int said;   // the first few name the entries; the rest are noise
+    if (said < 64) {
+        said++;
+        KLJ_LOG("%s.%s%s — Bugsnag SDK stub, %s (not running on this host)",
+                w->cls, w->name, w->sig, what);
+    }
+    return 1;
+}
+
 // Exactly one of `va` / `args` is non-NULL; everything else about a call is
 // identical between the two conventions, so they share this path rather than
 // duplicating the binding lookup and the diagnostics.
@@ -1894,6 +1975,7 @@ static klj_val klj_call_common(void *env, void *self, void *mid, char want,
     }
 
     if (klj_drop_sentry(w)) return zero;
+    { klj_val v; if (klj_stub_bugsnag(w, &v)) return v; }
 
     // Bigscreen Beta's browser probe (KL_BS_WEB_PROBE): every call into Vuplex
     // 3D WebView's Java side is logged with its arguments and answered
@@ -2472,6 +2554,7 @@ static klj_val klj_field_value(void *obj, void *fid, char want) {
         if (klj_ue4_media_track_field(obj, w->cls, w->name, w->sig, &hz)) return hz;
     }
     if (klj_drop_sentry(w)) return (klj_val){0};
+    { klj_val v; if (klj_stub_bugsnag(w, &v)) return v; }
     KLJ_LOG("no host value for field %s.%s %s", w->cls, w->name, w->sig);
     if (!g_permissive && klj_soft_unknown()) {
         KLJ_LOG("  ...answered with zero (KL_JNI_SOFT_UNKNOWN, the profile for untested games)");
