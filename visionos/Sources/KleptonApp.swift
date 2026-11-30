@@ -393,6 +393,16 @@ struct KleptonApp: App {
         #endif
     }
 
+    /// Minecraft's launcher window (MCLauncherView.windowHeight / minHeight);
+    /// every other game's start window keeps its 800 and its resizing.
+    #if KL_MACHO_GUEST
+    static let launcherIsMacho = kl_app_target_is_macho() != 0
+    static let launcherHeight: CGFloat = launcherIsMacho ? MCLauncherView.windowHeight : 800
+    #else
+    static let launcherIsMacho = false
+    static let launcherHeight: CGFloat = 800
+    #endif
+
     var body: some Scene {
         WindowGroup(id: SurrealAimGuide.launcherID) {
             #if KL_MACHO_GUEST
@@ -403,7 +413,10 @@ struct KleptonApp: App {
             BootView()
             #endif
         }
-            .defaultSize(width: 1280, height: 800)
+            // Minecraft's launcher shows its panels in full, never cut off (its
+            // owner, 2026-11-29): taller, and not smaller than its content.
+            .defaultSize(width: 1280, height: Self.launcherHeight)
+            .windowResizability(Self.launcherIsMacho ? .contentMinSize : .automatic)
             // On the app's phase, not this window's: closing the boot window
             // while the immersive space is up is not backgrounding, and must
             // not be treated as it. The log line above every decision is what

@@ -357,42 +357,108 @@ struct MCPixels {
     }
 }
 
-/// The 8x8 bitmap ASCII font (textures/font/ascii.png), drawn the game's way:
-/// glyph width from its rightmost lit column, 1 px spacing, drop shadow at
-/// (+1,+1) in a quarter of the colour.
+/// The game's bitmap font, drawn the game's way: glyph width from its rightmost
+/// lit column, 1 px spacing, drop shadow at (+1,+1) in a quarter of the colour.
+///
+/// Which picture holds which character is the game's own table
+/// (assets/minecraft/font/include/default.json): ascii.png holds ASCII only (its
+/// upper half is the old code page: box lines, "÷" where Latin-1 has "ö"), the
+/// German letters are in accented.png (12 px cells, ascent 10) and "ß" in
+/// nonlatin_european.png. The first sheet that has a character wins, as in the
+/// game; a character none has is drawn as "?". Accented capitals reach above the
+/// line (top > 0 in the result); MCText lets them stand out over it.
 struct MCFont {
-    let atlas: MCPixels
+    /// One bitmap provider: its picture, its cell size and where its baseline sits.
+    struct Sheet {
+        let atlas: MCPixels
+        let cw: Int, ch: Int
+        let ascent: Int
+    }
+    private var sheets: [Sheet] = []
+    private var glyphs: [UInt32: (sheet: Int, gx: Int, gy: Int, w: Int)] = [:]
+    /// The ASCII cell: the line every text is laid out on (8 px, baseline at 7).
     let cell: Int
-    private var widths: [Int] = []
+    private let baseAscent: Int
 
-    init?(_ img: CGImage) {
-        guard let p = MCPixels(img), p.w == p.h, p.w % 16 == 0 else { return nil }
-        atlas = p; cell = p.w / 16
-        for c in 0..<256 {
-            let gx = (c % 16) * cell, gy = (c / 16) * cell
-            var wmax = 0
-            for x in 0..<cell { for y in 0..<cell where p.alpha(gx + x, gy + y) > 0 { wmax = max(wmax, x + 1); break } }
-            widths.append(c == 32 ? cell / 2 - 1 : wmax)
+    /// From the game's providers, in its order: (picture, rows of characters,
+    /// height, ascent). A sheet whose height is not its cell height (a scaled
+    /// sheet) is left out: nothing of the game's own default needs one.
+    init?(providers: [(img: CGImage, rows: [[UInt32]], height: Int?, ascent: Int)]) {
+        var cell = 0, base = 7
+        for prov in providers {
+            guard let p = MCPixels(prov.img), let cols = prov.rows.map(\.count).max(), cols > 0, !prov.rows.isEmpty,
+                  p.w % cols == 0, p.h % prov.rows.count == 0 else { continue }
+            let cw = p.w / cols, ch = p.h / prov.rows.count
+            guard (prov.height ?? 8) == ch else {
+                NSLog("[launcher] font: a sheet with height %d over %d px cells is left out", prov.height ?? 8, ch)
+                continue
+            }
+            let si = sheets.count
+            sheets.append(Sheet(atlas: p, cw: cw, ch: ch, ascent: prov.ascent))
+            // ASCII's sheet sets the line: "A" decides it, as it does in the game.
+            if glyphs[65] == nil, prov.rows.contains(where: { $0.contains(65) }) { cell = ch; base = prov.ascent }
+            for (r, row) in prov.rows.enumerated() {
+                for (c, code) in row.enumerated() where code != 0 && glyphs[code] == nil {
+                    let gx = c * cw, gy = r * ch
+                    var wmax = 0
+                    for x in 0..<cw { for y in 0..<ch where p.alpha(gx + x, gy + y) > 0 { wmax = max(wmax, x + 1); break } }
+                    glyphs[code] = (si, gx, gy, code == 32 ? cw / 2 - 1 : wmax)
+                }
+            }
         }
+        guard cell > 0, glyphs[63] != nil else { return nil }
+        self.cell = cell; baseAscent = base
     }
 
-    func render(_ text: String, rgb: (UInt8, UInt8, UInt8) = (255, 255, 255)) -> CGImage? {
-        let codes = text.unicodeScalars.map { $0.value < 256 && $0.value >= 32 ? Int($0.value) : 63 }
-        let width = max(1, codes.reduce(0) { $0 + widths[$1] + 1 } + 1)
-        var out = MCPixels(w: width, h: cell + 1)
+    /// ascii.png alone, by code number: for a game whose font table cannot be read.
+    init?(_ img: CGImage) {
+        let rows: [[UInt32]] = (0..<16).map { r in
+            (0..<16).map { c in let code = UInt32(r * 16 + c); return code >= 32 && code < 127 ? code : 0 }
+        }
+        self.init(providers: [(img: img, rows: rows, height: nil, ascent: 7)])
+    }
+
+    /// The text as a picture and how many pixel rows of it stand above the line.
+    func render(_ text: String, rgb: (UInt8, UInt8, UInt8) = (255, 255, 255)) -> (image: CGImage, top: Int)? {
+        let gl = text.unicodeScalars.compactMap { glyphs[$0.value] ?? glyphs[63] }
+        // Each glyph's top relative to the line's top: the baselines agree.
+        let tops = gl.map { baseAscent - sheets[$0.sheet].ascent }
+        let top = max(0, -(tops.min() ?? 0))
+        let bottom = max(cell, zip(gl, tops).map { $1 + sheets[$0.sheet].ch }.max() ?? cell)
+        let width = max(1, gl.reduce(0) { $0 + $1.w + 1 } + 1)
+        var out = MCPixels(w: width, h: top + bottom + 1)
         let sh = (rgb.0 / 4, rgb.1 / 4, rgb.2 / 4)
         for pass in 0..<2 {
             var x0 = 0
-            for c in codes {
-                let gx = (c % 16) * cell, gy = (c / 16) * cell
-                for y in 0..<cell { for x in 0..<widths[c] where atlas.alpha(gx + x, gy + y) > 0 {
-                    if pass == 0 { out.put(x0 + x + 1, y + 1, sh.0, sh.1, sh.2, 255) }
-                    else { out.put(x0 + x, y, rgb.0, rgb.1, rgb.2, 255) }
+            for (g, t) in zip(gl, tops) {
+                let a = sheets[g.sheet]
+                for y in 0..<a.ch { for x in 0..<g.w where a.atlas.alpha(g.gx + x, g.gy + y) > 0 {
+                    let oy = top + t + y
+                    if pass == 0 { out.put(x0 + x + 1, oy + 1, sh.0, sh.1, sh.2, 255) }
+                    else { out.put(x0 + x, oy, rgb.0, rgb.1, rgb.2, 255) }
                 } }
-                x0 += widths[c] + 1
+                x0 += g.w + 1
             }
         }
-        return out.cgImage
+        guard let cg = out.cgImage else { return nil }
+        return (cg, top)
+    }
+
+    /// The game's own table of characters per sheet (font/include/default.json),
+    /// read from the client jar: the bitmap providers in their order.
+    static func load(_ z: MCZip) -> MCFont? {
+        guard let d = z.entry("assets/minecraft/font/include/default.json"),
+              let json = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+              let list = json["providers"] as? [[String: Any]] else { return nil }
+        var provs: [(img: CGImage, rows: [[UInt32]], height: Int?, ascent: Int)] = []
+        for p in list where (p["type"] as? String) == "bitmap" {
+            guard let file = p["file"] as? String, let chars = p["chars"] as? [String],
+                  let ascent = p["ascent"] as? Int else { continue }
+            let path = "assets/minecraft/textures/" + (file.hasPrefix("minecraft:") ? String(file.dropFirst(10)) : file)
+            guard let img = z.entry(path).flatMap({ UIImage(data: $0) })?.cgImage else { continue }
+            provs.append((img, chars.map { $0.unicodeScalars.map(\.value) }, p["height"] as? Int, ascent))
+        }
+        return MCFont(providers: provs)
     }
 }
 
@@ -414,7 +480,7 @@ final class MCTheme: ObservableObject {
     /// known. nil until the theme has loaded, or when launch.txt has no version.
     @Published var instanceVersion: String?
     private var loaded = false
-    private var textCache: [String: UIImage] = [:]
+    private var textCache: [String: (image: UIImage, top: Int, line: Int)] = [:]
 
     func load() {
         guard !loaded else { return }
@@ -457,7 +523,7 @@ final class MCTheme: ObservableObject {
             }
         }
         // Logo, buttons, font, dirt, Steve: the client jar.
-        if let jar = inst.gameJar, let z = MCZip(path: jar, prefix: "assets/minecraft/textures/") {
+        if let jar = inst.gameJar, let z = MCZip(path: jar, prefix: "assets/minecraft/") {
             let t = "assets/minecraft/textures/"
             r.logo = png(z.entry(t + "gui/title/minecraft.png"))
             r.edition = png(z.entry(t + "gui/title/edition.png"))
@@ -465,7 +531,9 @@ final class MCTheme: ObservableObject {
             r.btnHi = png(z.entry(t + "gui/sprites/widget/button_highlighted.png"))
             r.btnOff = png(z.entry(t + "gui/sprites/widget/button_disabled.png"))
             r.dirt = png(z.entry(t + "block/dirt.png"))
-            if let f = png(z.entry(t + "font/ascii.png"))?.cgImage { r.font = MCFont(f) }
+            // The game's character table first (German letters live in accented.png);
+            // ascii.png by code number only where that table cannot be read.
+            r.font = MCFont.load(z) ?? png(z.entry(t + "font/ascii.png"))?.cgImage.flatMap { MCFont($0) }
             if let s = png(z.entry(t + "entity/player/wide/steve.png"))?.cgImage,
                let h = MCPixels.head(fromSkin: s) { r.steve = UIImage(cgImage: h) }
         }
@@ -474,14 +542,15 @@ final class MCTheme: ObservableObject {
         return r
     }
 
-    /// Pixel-font text, cached per string+colour.
-    func text(_ s: String, rgb: (UInt8, UInt8, UInt8) = (255, 255, 255)) -> UIImage? {
+    /// Pixel-font text, cached per string+colour: the picture, the rows of it above
+    /// the line (accented capitals), and the line's height in pixels.
+    func text(_ s: String, rgb: (UInt8, UInt8, UInt8) = (255, 255, 255)) -> (image: UIImage, top: Int, line: Int)? {
         let key = "\(rgb.0),\(rgb.1),\(rgb.2):\(s)"
         if let c = textCache[key] { return c }
-        guard let f = font, let cg = f.render(s, rgb: rgb) else { return nil }
-        let img = UIImage(cgImage: cg)
-        textCache[key] = img
-        return img
+        guard let f = font, let r = f.render(s, rgb: rgb) else { return nil }
+        let entry = (image: UIImage(cgImage: r.image), top: r.top, line: f.cell + 1)
+        textCache[key] = entry
+        return entry
     }
 }
 
@@ -874,9 +943,15 @@ struct MCText: View {
     var body: some View {
         // The game's bitmap font has no ellipsis and draws "?" for one
         // ("Launching?"); three of its full stops read as meant.
-        if let img = theme.text(text.replacingOccurrences(of: "…", with: "..."), rgb: rgb) {
-            Image(uiImage: img).resizable().interpolation(.none)
-                .frame(width: img.size.width * size / img.size.height, height: size)
+        if let t = theme.text(text.replacingOccurrences(of: "…", with: "..."), rgb: rgb) {
+            // Laid out on the ASCII line (size = its height); what stands above it
+            // (Ä, Ö, Ü) or below it overhangs without moving the line.
+            let px = size / CGFloat(t.line)
+            let h = t.image.size.height
+            Image(uiImage: t.image).resizable().interpolation(.none)
+                .frame(width: t.image.size.width * px, height: h * px)
+                .padding(.top, -CGFloat(t.top) * px)
+                .padding(.bottom, -(h - CGFloat(t.top) - CGFloat(t.line)) * px)
                 .accessibilityLabel(text)
         } else {
             Text(text).font(.system(size: size * 0.8, weight: .heavy, design: .rounded))
@@ -1055,6 +1130,11 @@ struct MCLauncherView: View {
     var status: String
     var onLaunch: () -> Void
     var onDetails: () -> Void
+    /// The play area (MCPlayArea.swift): Measure room, the check's "Set up the
+    /// play area", and "Play stationary / seated" when there is none yet.
+    var onMeasureRoom: () -> Void = {}
+    var onSetUpRoom: () -> Void = {}
+    var onPlayStationary: () -> Void = {}
 
     @ObservedObject private var m = MSAAccounts.shared
     @ObservedObject private var model = MCLauncherModel.shared
@@ -1075,6 +1155,8 @@ struct MCLauncherView: View {
     /// Observed so the summary under the button follows the sheet.
     @ObservedObject private var rendering = KleptonRendering.shared
     @ObservedObject private var metalfx = KleptonMetalFX.shared
+    /// The room space (Measure room, the check before a start): Play waits while it is open.
+    @ObservedObject private var roomFlow = KLRoomFlow.shared
 
     private var locked: Bool { running || finished }
     /// A launch that did not go through: the boot thread ended without a game.
@@ -1088,7 +1170,14 @@ struct MCLauncherView: View {
     }
     private var canLaunch: Bool {
         !locked && accountsReady && model.micAnswered && playReady && !m.addBusy && m.rechecking == nil && !gateShut
+            && !roomFlow.active
     }
+
+    /// The launcher's height with every panel shown in full: logo 148, Account and
+    /// Play ~400, Immersive VR ~300, the Play button row ~100, spacing and padding.
+    static let minHeight: CGFloat = 1080
+    /// The window's size when it opens (KleptonApp's WindowGroup, Minecraft only).
+    static let windowHeight: CGFloat = 1100
 
     var body: some View {
         ZStack {
@@ -1098,11 +1187,11 @@ struct MCLauncherView: View {
                 HStack(alignment: .top, spacing: 20) {
                     MCPanel(title: "Account") { accountSection }
                         .frame(maxWidth: .infinity)
-                    // The Play panel's rows (Play, Play mode, Resolution, Turning,
-                    // Microphone) scroll inside the panel when the window is not
-                    // tall enough, instead of pushing launchRow (the lock sentence,
-                    // Play button and account footer) out of the window or forcing
-                    // the window taller. The strip below stays pinned.
+                    // The Play panel's rows (Play, Play mode, Microphone) fit the
+                    // window it opens at (MCLauncherView.minHeight). The scroll is
+                    // only the fallback for a window made smaller than that: the
+                    // owner reads anything cut off as broken (2026-11-29), so the
+                    // VR settings went into a panel of their own below.
                     MCPanel(title: "Play") {
                         ScrollView(.vertical) {
                             playSection
@@ -1115,6 +1204,7 @@ struct MCLauncherView: View {
                         .frame(width: 470)
                 }
                 .frame(maxHeight: .infinity)
+                vrPanel
                 launchRow
             }
             .padding(28)
@@ -1127,6 +1217,9 @@ struct MCLauncherView: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
         }
+        // Tall enough for the panels without scrolling (the window opens at
+        // MCLauncherView.windowHeight and cannot be made smaller than this).
+        .frame(minHeight: Self.minHeight)
         .sheet(isPresented: $showAbout) { MCAboutView() }
         .sheet(isPresented: $showPicture) { MCPictureSettings(locked: locked) }
         .onAppear {
@@ -1419,17 +1512,34 @@ struct MCLauncherView: View {
             Divider().overlay(Color.white.opacity(0.2))
             playModeRow
 
-            if model.playMode == .immersive {
-                Divider().overlay(Color.white.opacity(0.2))
-                pictureRow
-
-                Divider().overlay(Color.white.opacity(0.2))
-                turningRow
-            }
-
             Divider().overlay(Color.white.opacity(0.2))
             micRow
         }
+    }
+
+    /// What applies to Immersive VR only, side by side under the two panels:
+    /// the play area (MCPlayArea.swift, as in every game), Picture, Turning.
+    /// Always shown and greyed out in windowed play, so nothing appears or
+    /// goes away when the play mode changes.
+    private var vrPanel: some View {
+        let windowed = model.playMode != .immersive
+        return MCPanel(title: "Immersive VR") {
+            HStack(alignment: .top, spacing: 24) {
+                MCPlayAreaRow(disabled: locked || windowed || roomFlow.active,
+                              windowed: windowed,
+                              onMeasure: onMeasureRoom)
+                    .frame(width: 440, alignment: .topLeading)
+                pictureRow
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .disabled(windowed)
+                    .opacity(windowed ? 0.5 : 1)
+                turningRow
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .opacity(windowed ? 0.5 : 1)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("launcher.vr")
     }
 
     /// Picture and performance, for immersive play: one button into this
@@ -1468,11 +1578,11 @@ struct MCLauncherView: View {
                     .accessibilityIdentifier("launcher.turning." + t.rawValue)
                 }
             }
-            .disabled(locked)
+            .disabled(locked || model.playMode != .immersive)
             Text((model.turning == .smooth
-                  ? "Smooth turns the world continuously while you hold the turn stick."
-                  : "Snap turns the world in 45° steps on each stick flick.")
-                 + " Applied to this account's Vivecraft settings each time you press Play; the turn stick itself is unchanged."
+                  ? "Smooth turns the world while you hold the turn stick."
+                  : "Snap turns the world in 45° steps per stick flick.")
+                 + " Set in this account's Vivecraft settings at each Play."
                  + (MCTurning.isRemembered ? "" : " Snap 45 is the default."))
                 .font(.caption).foregroundStyle(.white.opacity(0.7))
                 .fixedSize(horizontal: false, vertical: true)
@@ -1544,6 +1654,7 @@ struct MCLauncherView: View {
             }
             if failed { failureCard }
             else if let why = refusal { refusalNote(why) }
+            MCRoomStatus(onSetUp: onSetUpRoom, onStationary: onPlayStationary)
             HStack(alignment: .center, spacing: 18) {
                 // Left: what the launch is doing (compact), or nothing when idle.
                 progressStrip
