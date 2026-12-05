@@ -4891,6 +4891,10 @@ final class KleptonCompositor {
             // because with amplification there is one draw for both.
             var uniforms: [kl_overlay_uniforms] = []
             var texture: MTLTexture? = nil
+            // The same guest texture's last picture, for a panel not copied yet
+            // (KL_CP_OVERLAY_SAME_TEX).
+            let sameTex: MTLTexture? = overlaySameTex && ov.tex != 0
+                ? overlayTexByGuestTex[UInt64(ov.tex)] : nil
             for vi in viewIndices {
                 var w: Int32 = 0, h: Int32 = 0
                 // Two producers, one consumer, asked in the order they can
@@ -4913,8 +4917,19 @@ final class KleptonCompositor {
                                          Self.headFromView(drawable.views[vi].transform,
                                                            midpoint: eyeMidpointInDevice),
                                          drawable.computeProjection(viewIndex: vi))
-                if t == nil { u.visible = 0 }
+                if t == nil && sameTex == nil { u.visible = 0 }
                 uniforms.append(u)
+            }
+            if texture == nil, let sameTex {
+                texture = sameTex
+                if !loggedOverlaySameTex.contains(ov.layer_id) {
+                    loggedOverlaySameTex.insert(ov.layer_id)
+                    NSLog("[cp] overlay layer \(ov.layer_id): no picture of its own yet — "
+                          + "drawn with the last one of guest texture \(ov.tex) "
+                          + "(KL_CP_OVERLAY_SAME_TEX)")
+                }
+            } else if overlaySameTex, ov.tex != 0, let texture {
+                overlayTexByGuestTex[UInt64(ov.tex)] = texture
             }
             guard let texture, uniforms.contains(where: { $0.visible != 0 }) else {
                 // Named once per layer: "the guest submitted a layer we cannot
@@ -6047,6 +6062,19 @@ final class KleptonCompositor {
 
     private let overlaysEnabled = klEnvOn("KL_GUEST_OVERLAYS", default: true)
     private var loggedOverlayMiss = Set<Int32>()
+    /// KL_CP_OVERLAY_SAME_TEX=1/0: a panel whose own picture has not been copied yet
+    /// is drawn with the last picture composited for the same guest texture (texL).
+    /// Enqueued panels reach this list as soon as the guest submits them, but their
+    /// picture is copied only at the guest's frame end (klovrp_mirror_enq_gl), so a
+    /// composite in between has a new panel with no MTLTexture and leaves it out.
+    /// Apex Construct (x2096570290365140) makes a fresh 300x250 Quad layer for its
+    /// loading graphic several times a second, always from the same GL texture, and
+    /// about every second one of those swaps was a frame with no graphic: a faint
+    /// flicker on every transition (2026-11-30). On by default for that title only.
+    private let overlaySameTex = klEnvOn("KL_CP_OVERLAY_SAME_TEX",
+                                         default: klTargetName() == "x2096570290365140")
+    private var overlayTexByGuestTex: [UInt64: MTLTexture] = [:]
+    private var loggedOverlaySameTex = Set<Int32>()
     private var loggedOverlayDraw = Set<Int32>()
     private var loggedSplitEyes = false
     /// Said once: what the two texture slots resolved to, and whether the eyes

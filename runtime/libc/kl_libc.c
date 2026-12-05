@@ -1918,7 +1918,11 @@ static int kl_fs_jar_file(void) {
 // its episodes as an AssetBundle from the same literal path ("Unable to open
 // archive file: /sdcard/Android/obb/com.arte.gloomy_eyes/main.40…obb", then
 // "Scene 'EP1_QUEST' couldn't be loaded"), so it stays on the loading screen
-// after an episode is picked (2026-11-10). Tied to those targets like
+// after an episode is picked (2026-11-10). Apex Construct (x2096570290365140)
+// loads its whole game as an AssetBundle from the same literal path ("Unable
+// to open archive file: /sdcard/Android/obb/com.fasttravelgames.apexconstruct/
+// main.64…obb", then "Scene 'Bootstrap' couldn't be loaded"), so the headset
+// goes black after the first logo (2026-11-28). Tied to those targets like
 // KL_FS_REL_SDCARD; a UE4 target's OBB already lives at that path. Returns
 // the length of "/Android/obb/<package>" in `rest` (the path past the storage
 // prefix), or 0.
@@ -1928,7 +1932,8 @@ static size_t kl_fs_sdcard_obb(const char *rest) {
         extern const char *kl_driver_target_name(void);
         const char *t = kl_driver_target_name();
         v = kl_env_on("KL_FS_SDCARD_OBB", t && (strcmp(t, "x2190353671014400") == 0 ||
-                                                 strcmp(t, "x2933720383334150") == 0));
+                                                 strcmp(t, "x2933720383334150") == 0 ||
+                                                 strcmp(t, "x2096570290365140") == 0));
     }
     if (!v || strncmp(rest, "/Android/obb/", 13) != 0) return 0;
     const char *pkg = kl_jni_guest_package();

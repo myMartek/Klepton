@@ -3283,10 +3283,17 @@ static const char *const g_plat_request_prefix[] = {
 //     was ever made here, so there is nothing to hang up and no reply. Arizona
 //     Sunshine calls it as it leaves its calibration scene for the menu, and
 //     the refusal ended the game there (2026-10-31).
+//   ovr_Voip_Start(ovrID) — ask for a voice connection with that user (void;
+//     the outcome would only ever arrive later as a Voip state-change
+//     notification). No VoIP service exists here, so that notification never
+//     comes and the guest sees the true state: no connection was made. Block
+//     Buster (UE4 4.27, x4310142359062337) calls it right after its intro
+//     video, and the refusal ended the game there (2026-11-30).
 static const char *const g_plat_drop[] = {
     "ovr_Log_NewEvent",
     "ovr_Voip_SetMicrophoneMuted",
     "ovr_Voip_SetNewConnectionOptions",
+    "ovr_Voip_Start",
     "ovr_Voip_Stop",
 };
 
