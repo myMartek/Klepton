@@ -9040,9 +9040,13 @@ static int klovrp_enq_owns_overlays(void) {
         // AC Nexus blinked (eye-only EndFrame4 wiped the enqueue set); Bigscreen
         // x2497738113633933 does the same (film/menu via EnqueueSubmitLayer2,
         // EndFrame4 carries eye only) — FLICKOVER 1<->0 every ~12 frames.
+        // Apex Construct x2096570290365140 too: its loading graphic is an
+        // enqueued Quad beside an eye-only EndFrame4, and it flickered faintly
+        // on every transition (2026-11-30).
         v = kl_env_on("KL_OVRP_ENQ_OWNS_OVERLAYS",
                       (t && !strcmp(t, "x5812519008825194")) ||
-                      (t && !strcmp(t, "x2497738113633933")));
+                      (t && !strcmp(t, "x2497738113633933")) ||
+                      (t && !strcmp(t, "x2096570290365140")));
     }
     return v && __atomic_load_n(&g_enq_frames_since, __ATOMIC_RELAXED) < KLOVRP_ENQ_LIVE_FRAMES;
 }

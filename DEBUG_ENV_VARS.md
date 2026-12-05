@@ -1042,8 +1042,9 @@ The guest's own memory management, and the three seams that used to disable it.
   another spelling of external storage) from the directory `getObbDirs()`
   answers, as on a device where they are one directory. Arizona Sunshine opens
   its OBB a second time by that literal path; Gloomy Eyes loads its episodes
-  from it. Default 1 for `x2190353671014400` (Arizona Sunshine) and
-  `x2933720383334150` (Gloomy Eyes), else 0.
+  from it; Apex Construct loads its whole game from it. Default 1 for
+  `x2190353671014400` (Arizona Sunshine), `x2933720383334150` (Gloomy Eyes)
+  and `x2096570290365140` (Apex Construct), else 0.
 - `KL_FS_OBB_PKG_DIR=0|1` — (`runtime/libc/kl_libc.c`) the other direction: a
   file asked for in the directory `getObbDir()` answers (`<files>/obb`) that is
   not there is served from `<files>/Android/obb/<package>`, where the store's
@@ -2499,8 +2500,9 @@ puts the camera on the ground with its hands underneath it.
 - `KL_OVRP_ENQ_OWNS_OVERLAYS=0|1` — while the guest is filing panels through
   `ovrp_EnqueueSubmitLayer`, an `ovrp_EndFrame4` whose own list carries no
   overlay leaves the published set alone instead of emptying it (which blinked
-  AC Nexus's cards off every few seconds). Default 1 for `x5812519008825194`,
-  else 0.
+  AC Nexus's cards off every few seconds, and Apex Construct's loading graphic
+  several times a second). Default 1 for `x5812519008825194`,
+  `x2497738113633933` and `x2096570290365140`, else 0.
 - `KL_OVRP_ENQ_WITH_XR=0|1` — (`kl_ovrp.c`) a Unity OpenXR guest whose
   OVRPlugin still files OVROverlay panels through `ovrp_EnqueueSubmitLayer2`:
   keep that set and publish it with each `xrEndFrame`'s own quads instead of
@@ -4392,6 +4394,13 @@ written down is a value found twice.
   again. Counted on the `cadence` line like any other refusal. Default 1 for
   `x2582932495064035` (Real VR Fishing, as its fix was sent in), else 0 — what
   other games show through a tracking loss has not been compared.
+- `KL_CP_OVERLAY_SAME_TEX=0|1` — (`visionos/Sources/KleptonCompositor.swift`)
+  a panel whose own picture has not been copied yet is drawn with the last
+  picture composited for the same guest texture, instead of being left out for
+  that frame. Apex Construct makes a new Quad layer for its loading graphic
+  several times a second from one GL texture, and every second swap was a frame
+  without it (a faint flicker on transitions). Default 1 for
+  `x2096570290365140` (Apex Construct), else 0.
 - `KL_CP_EYE=<0|1>` — composite ONLY that eye, leaving the other black. The
   binocular-vs-temporal split for a doubled image: one second, halves the
   search space.
