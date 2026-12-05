@@ -2500,9 +2500,10 @@ puts the camera on the ground with its hands underneath it.
 - `KL_OVRP_ENQ_OWNS_OVERLAYS=0|1` — while the guest is filing panels through
   `ovrp_EnqueueSubmitLayer`, an `ovrp_EndFrame4` whose own list carries no
   overlay leaves the published set alone instead of emptying it (which blinked
-  AC Nexus's cards off every few seconds, and Apex Construct's loading graphic
-  several times a second). Default 1 for `x5812519008825194`,
-  `x2497738113633933` and `x2096570290365140`, else 0.
+  AC Nexus's cards off every few seconds, Apex Construct's loading graphic
+  several times a second, and Cities: VR's "VR" interstitial between scenes).
+  Default 1 for `x5812519008825194`, `x2497738113633933`, `x2096570290365140`
+  and `x4046879905345967`, else 0.
 - `KL_OVRP_ENQ_WITH_XR=0|1` — (`kl_ovrp.c`) a Unity OpenXR guest whose
   OVRPlugin still files OVROverlay panels through `ovrp_EnqueueSubmitLayer2`:
   keep that set and publish it with each `xrEndFrame`'s own quads instead of
@@ -2520,7 +2521,8 @@ puts the camera on the ground with its hands underneath it.
   a Cylinder filed through `ovrp_EnqueueSubmitLayer2` its shape from the scale
   OVROverlay passes (arc width, height, radius, in metres); without it the
   compositor has no cylinder to build and the panel is not drawn. Default 1 for
-  Spatial Zombies (`x24151641901194680`, its menu is one), else 0.
+  Spatial Zombies (`x24151641901194680`, its menu is one) and Cities: VR
+  (`x4046879905345967`, a cylinder over its scene-change interstitial), else 0.
 - `KL_OVRP_ENQ_RETIRE=0|1` — a panel the guest destroys (`ovrp_DestroyLayer`,
   or `ovrp_EnqueueDestroyLayer` with the id behind a pointer, as Ghost Town's
   plugin passes it) is taken out of the visible set and the batch being

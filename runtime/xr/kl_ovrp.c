@@ -9043,10 +9043,15 @@ static int klovrp_enq_owns_overlays(void) {
         // Apex Construct x2096570290365140 too: its loading graphic is an
         // enqueued Quad beside an eye-only EndFrame4, and it flickered faintly
         // on every transition (2026-11-30).
+        // Cities: VR x4046879905345967 too: its scene-change interstitial (a
+        // "VR" quad, a cylinder and a cubemap) is enqueued while EndFrame4
+        // carries the eye layer alone ("1 layer(s)"), and the quad flickered
+        // on device (2026-11-30).
         v = kl_env_on("KL_OVRP_ENQ_OWNS_OVERLAYS",
                       (t && !strcmp(t, "x5812519008825194")) ||
                       (t && !strcmp(t, "x2497738113633933")) ||
-                      (t && !strcmp(t, "x2096570290365140")));
+                      (t && !strcmp(t, "x2096570290365140")) ||
+                      (t && !strcmp(t, "x4046879905345967")));
     }
     return v && __atomic_load_n(&g_enq_frames_since, __ATOMIC_RELAXED) < KLOVRP_ENQ_LIVE_FRAMES;
 }
@@ -11769,12 +11774,16 @@ static uint64_t klovrp_EnqueueSubmitLayer2(uint32_t flags, void *texL, void *tex
         // whole menu (a Cylinder) was never drawn while its pointer clicked on it
         // (2026-10-28).
         //   KL_OVRP_ENQ_CYLINDER=0|1 — default 1 for Spatial Zombies
-        //       (x24151641901194680), else 0, where an enqueued cylinder stays
-        //       uncomposited as before.
+        //       (x24151641901194680) and Cities: VR (x4046879905345967, a
+        //       28.9 x 8.8 m cylinder of radius 31.4 m over its scene-change
+        //       interstitial, logged "not composited"), else 0, where an
+        //       enqueued cylinder stays uncomposited as before.
         static int enq_cyl = -1;
         if (enq_cyl < 0) {
             const char *t = kl_driver_target_name();
-            enq_cyl = kl_env_on("KL_OVRP_ENQ_CYLINDER", t && !strcmp(t, "x24151641901194680"));
+            enq_cyl = kl_env_on("KL_OVRP_ENQ_CYLINDER",
+                                t && (!strcmp(t, "x24151641901194680") ||
+                                      !strcmp(t, "x4046879905345967")));
         }
         if (enq_cyl && o->shape == 1 && scale && klovrp_plausible_metres(scale[0]) &&
             klovrp_plausible_metres(scale[1]) && klovrp_plausible_metres(scale[2])) {
