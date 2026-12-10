@@ -137,7 +137,22 @@ def main():
             shutil.copyfile(source, destination)
             stem = Path(name).stem
             binary = framework(work / 'mods', stem, 'dev.klepton.scotland2.' + stem.replace('_', '-'))
-            translate(ld, source, binary)
+            boundary = [s for lib, s in selection.get('preparedBoundaries', []) if lib == stem]
+            if boundary:
+                # 1.40.8: the runtime swaps this library's own entry for its bounded adapter
+                # (KL_SCOTLAND2_FILESYSTEM / _DOWNLOAD_BOUNDARIES), so the entry is prepared here.
+                plain = work / 'mods' / (stem + '.unprepared.dylib')
+                translate(ld, source, plain)
+                manifest = work / 'mods' / (stem + '-manifest.json')
+                run([sys.executable, PORT / 'tools/hook_manifest.py', '--elf', source, '--translation', plain,
+                     '--output', manifest, *boundary])
+                run([sys.executable, PORT / 'tools/prepare_hooks.py', '--elf', source, '--input', plain,
+                     '--manifest', manifest, '--output', binary])
+                plain.unlink()
+                manifest.unlink()
+                (binary.parent / (stem + '.hooks.json')).unlink(missing_ok=True)
+            else:
+                translate(ld, source, binary)
             xcframework(binary.parent, FRAMEWORKS / ('SC2_' + stem + '.xcframework'))
             rows.append({'metadata': relative, 'elfSha256': bootstrap.digest(source),
                          'translationSha256': bootstrap.digest(binary)})

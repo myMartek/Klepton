@@ -49,9 +49,14 @@ def add_address(register, target):
 def relocate(word, source, destination):
     """Relocate one entry instruction; reject classes not covered here."""
     if word & 0x7c000000 == 0x14000000:  # B / BL
-        if word & 0x80000000:
-            raise ValueError('BL entry requires an unwind-aware trampoline, not yet supported')
         target = source + signed(word & 0x3ffffff, 26) * 4
+        if word & 0x80000000:
+            # BL: set the link register to the ORIGINAL return address (source+4)
+            # and branch to the callee. The callee returns straight into the
+            # original function, exactly as if the BL had run in place, so
+            # backtraces and unwinding see the original frame.
+            return_to = source + 4
+            return [adrp(destination, return_to, 30), add_address(30, return_to), branch(destination + 8, target)]
         return [branch(destination, target, bool(word & 0x80000000))]
     if word & 0x1f000000 == 0x10000000:  # ADR / ADRP
         rd = word & 31
@@ -95,6 +100,13 @@ def relocate(word, source, destination):
     # registers. In particular LDR x8,[x0,#0x90] encodes 18 in that field.
     if word & 0xffc00000 in (0xf9400000, 0xf9000000, 0xb9400000, 0xb9000000):
         if 18 in (word & 31, (word >> 5) & 31):
+            raise ValueError('untranslated x18 load/store operand')
+        return [word]
+    # Any load/store register (unsigned immediate), including SIMD/FP: bits
+    # 10..21 are the offset. Rn is a general register; Rt is one only when V=0.
+    if word & 0x3b000000 == 0x39000000:
+        vector = bool(word & (1 << 26))
+        if (word >> 5) & 31 == 18 or (not vector and word & 31 == 18):
             raise ValueError('untranslated x18 load/store operand')
         return [word]
     # These architectural groups contain no PC-relative operands. ADR and
