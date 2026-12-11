@@ -79,6 +79,12 @@ final class KLHeadsetMenu {
         // Fly mode (vrfly_enabled) was in the first build and is out on the owner's word (2026-11-17): it takes the
         // head tracking away, and the keyboard it is steered with does not exist here.
         ("God mode", "Godmode (unverwundbar)", ("Switches", "Ein/Aus"), .cheat("god", { _ in "god" })),
+        // Asked for 2026-12-11 against Jeff in the Distillery. `notarget` is a toggle that answers "notarget ON/OFF"
+        // like `god`; `ai_disable` is set, never sent bare (in some engines the bare name toggles it), so its state
+        // is what was last sent here — the engine starts with it off.
+        ("Enemies ignore you", "Gegner ignorieren dich", nil, .cheat("notarget", { _ in "notarget" })),
+        ("Freeze enemies", "Gegner einfrieren", nil,
+         .cheat("ai_disable", { "ai_disable \($0 ? 1 : 0)" })),
         ("Unlimited ammo from the backpack", "Unbegrenzte Munition im Rucksack", nil,
          .cheat("sv_infinite_ammo", { "sv_infinite_ammo \($0 ? 1 : 0)" })),
         ("Bottomless magazine", "Magazin wird nie leer", nil,
@@ -225,6 +231,9 @@ final class KLHeadsetMenu {
         if l.hasPrefix("godmode") {
             key = "god"
             value = l.hasSuffix("on") ? true : l.hasSuffix("off") ? false : nil
+        } else if l.hasPrefix("notarget") {
+            key = "notarget"
+            value = l.hasSuffix("on") ? true : l.hasSuffix("off") ? false : nil
         } else if let name = Self.readVariables.first(where: { l.hasPrefix($0) || l.hasPrefix("\"" + $0) }) {
             // The first word after the name and its separator ("=" or ":").
             let rest = l.dropFirst(l.hasPrefix("\"") ? name.count + 2 : name.count)
@@ -241,10 +250,10 @@ final class KLHeadsetMenu {
 
     /// Asks the game how the cheats stand: a saved game brings god mode back with it, and a new start puts the
     /// variables back, so what the app last sent is no guide. `god` has no question form; twice is no change, and
-    /// the second answer is the state. The answers come back through `heard`.
+    /// the second answer is the state; the same for `notarget`. The answers come back through `heard`.
     private func query() {
         guard klAlyxCheatsOn else { return }
-        sendConsole("god; god; " + Self.readVariables.joined(separator: "; "))
+        sendConsole("god; god; notarget; notarget; " + Self.readVariables.joined(separator: "; "))
     }
 
     func toggleOpen() {
@@ -306,6 +315,10 @@ final class KLHeadsetMenu {
                     let wanted = !(on[key] ?? false)
                     on[key] = wanted
                     console = command(wanted)
+                    if key == "ai_disable" && wanted {
+                        note = t("Switch it off again before story scenes: scripted characters stand still too.",
+                                 "Vor Story-Szenen wieder ausschalten: auch Figuren mit Drehbuch bleiben stehen.")
+                    }
                 case .give(let command):
                     console = command
                     flashRow = cursor; flashText = t("Received", "Erhalten"); flashUntil = now + 1.5; flashPage = page
@@ -405,8 +418,10 @@ final class KLHeadsetMenu {
 
 enum KLHeadsetMenuPanel {
     /// Laid out on 900 units across; the texture is as tall as the longest page, and a page uses its top.
+    /// Alyx 1120 since its cheats page has 13 rows (1080 high) and 1000 cut the last one off; the other games
+    /// have no cheats page and keep 1000.
     static let units = 900
-    static let pixels = (w: 900, h: 1000)
+    static let pixels = (w: 900, h: klIsAlyx() ? 1120 : 1000)
     static let levels = 2
     /// Width in metres at 1.1 m (about 19 degrees).
     static let width: Float = 0.36
