@@ -4360,6 +4360,22 @@ written down is a value found twice.
   which is ALVR's own PSVR2 scale (it uses 0.7 for everything else): the Sense
   actuators are strong enough that a guest amplitude of 1.0 played at full
   intensity is not what the guest meant by it.
+- `KL_HAPTICS_GAIN_JOYCON=<0..1>` — the same scale for a Joy-Con (the Joy-Con
+  controller type). Default **0.5**: its actuator is far weaker than a Sense
+  controller's; in Half-Life: Alyx ALVR's 0.7 was too strong and 0.4 a little weak. A hand with
+  no Sense controller vibrates its Joy-Con: a single one by its name
+  ("Joy-Con (L)" / "Joy-Con (R)"), the combined pair ("Joy-Con (L/R)", one
+  GCController) through its own half — the pair lists them among its haptics
+  localities as "JoyCon (L)" and "JoyCon (R)"; `.leftHandle`/`.rightHandle`
+  are not among them and buzzed both halves.
+- `KL_GAMEPAD_LAYOUT=joycon` — the Joy-Con layout without choosing the Joy-Con
+  controller type in Settings › Controls (which sets it, with
+  `KL_GAMEPAD_PINCH=0` and `KL_XR_HAND_TRACKING=0`, at Start). Every connected
+  gamepad is read by the labels printed on a Joy-Con pair: R grip, ZR trigger,
+  A and B on the right; L grip, ZL trigger, arrow Right = X, arrow Down = Y on
+  the left; + or − is the menu button. The hands only place the controllers.
+  The log names every gamepad and the first press of every button
+  (`[ctrl] joycon`).
 - `KL_HAPTICS_SHARPNESS=<0..1>` — CoreHaptics's second axis, which OVRPlugin
   has no equivalent of (kl_ovrp.h says why frequency is not in the seam).
   Default 1.0, ALVR's constant: crisp, which is what a note cut is.

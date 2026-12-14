@@ -1262,7 +1262,7 @@ struct AlyxControlsView: View {
             Toggle(klT("Wait for the trigger after loading", "Nach dem Laden auf den Trigger warten"), isOn: $loadingScreens)
                 .klHelp("alyx.controls")
         }
-        if controllerMode == KleptonControllerMode.standard.rawValue {
+        if controllerMode != KleptonControllerMode.surreal.rawValue {
             KLSection(title: klT("Game controller", "Gamecontroller")) { GamepadStatusView() }
         }
     }
