@@ -5581,7 +5581,10 @@ final class KleptonCompositor {
     private func encodeHologram(_ enc: MTLRenderCommandEncoder, _ st: inout kl_interstitial,
                                 viewIndices: [Int], drawable: KLDrawable,
                                 originFromHead: simd_float4x4) -> Bool {
-        guard Self.hologramEnabled, klIsAlyx() else { return false }
+        guard klIsAlyx() else { return false }
+        // The headset menu's chapters page learns the level here: the console names it only now and then.
+        if st.phase != 0 { KLHeadsetMenu.shared.levelLoading(Self.cardString(&st.map)) }
+        guard Self.hologramEnabled else { return false }
         if hologram == nil {
             guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             else { return false }

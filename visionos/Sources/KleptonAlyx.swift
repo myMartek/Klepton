@@ -94,6 +94,7 @@
 // with its folder, at the next start.
 import SwiftUI
 import Foundation
+import os
 
 func klIsAlyx() -> Bool { klTargetName() == "alyx" }
 
@@ -445,6 +446,42 @@ func klAlyxRememberRun() {
     UserDefaults.standard.set(klAlyxPoolThisRun, forKey: klAlyxLastPoolKey)
     UserDefaults.standard.synchronize()
 }
+/// Keeps Alyx under the system's limit (2026-12-15): visionOS ends the app at about 8.19 GB without a word, and
+/// a heavy level (the Distillery) can creep there over minutes. When less than `lowMB` is left, the texture pool is
+/// made 512 MB smaller through the game's console, down to `floorMB`, at most once every 20 s. Whether the engine
+/// frees what it holds when the pool shrinks while it runs is to be seen on a headset: the console's reply and the
+/// `[hb] avail=` lines after a `[mem] guard` line tell. KL_ALYX_MEMGUARD=0 switches it off.
+final class KLAlyxMemoryGuard {
+    static let shared = KLAlyxMemoryGuard()
+    static let lowMB = 300, floorMB = 1024, stepMB = 512
+    private var timer: DispatchSourceTimer?
+    private var pool = 0, lastCut = 0.0
+
+    func start(poolMB: Int) {
+        guard klIsAlyx(), timer == nil, poolMB > Self.floorMB else { return }
+        if let e = getenv("KL_ALYX_MEMGUARD"), atoi(e) == 0 { NSLog("[mem] guard off (KL_ALYX_MEMGUARD=0)"); return }
+        pool = poolMB
+        let t = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        t.schedule(deadline: .now() + 20, repeating: 2)
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume()
+        timer = t
+        NSLog("[mem] guard on: below %d MB left the texture pool (%d MB) shrinks by %d MB, not below %d",
+              Self.lowMB, poolMB, Self.stepMB, Self.floorMB)
+    }
+
+    private func tick() {
+        let left = Int(os_proc_available_memory() >> 20)
+        let now = ProcessInfo.processInfo.systemUptime
+        guard left > 0, left < Self.lowMB, pool > Self.floorMB, now - lastCut >= 20 else { return }
+        let to = max(Self.floorMB, pool - Self.stepMB)
+        NSLog("[mem] guard: %d MB left -> texture pool %d -> %d MB", left, pool, to)
+        KLHeadsetMenu.shared.sendEngine("r_texture_pool_size \(to)")
+        pool = to
+        lastCut = now
+    }
+}
+
 /// The cap in the game's own video settings file as well: the game reads it
 /// from there at its start, and a line that says otherwise would outrank the
 /// launch argument where the file is applied after it.
@@ -935,6 +972,7 @@ func klAlyxApply() {
     let poolMB = AlyxTexturePool.stored.megabytes(for: q)
     let textureCap = AlyxTextureCap.stored
     klAlyxPoolThisRun = poolMB
+    KLAlyxMemoryGuard.shared.start(poolMB: poolMB)
     let cadence = AlyxCadence.stored
     // Two of the trials did not earn a place in the window and are a launch's
     // to name: the engine's own size controller only ever made the picture
@@ -1030,6 +1068,11 @@ enum AlyxDevice {
 
 /// Everything a preset decides.
 struct AlyxDials: Equatable {
+    /// The nine as this installation has them stored (each falls back to Balanced).
+    static var stored: AlyxDials {
+        AlyxDials(quality: .stored, edges: .stored, view: .stored, foveation: .stored, output: .stored,
+                  cadence: .stored, effects: .stored, texturePool: .stored, textureCap: .stored)
+    }
     var quality: AlyxQuality
     var edges: AlyxEdges
     var view: AlyxView
@@ -1052,6 +1095,7 @@ struct AlyxDials: Equatable {
 func klAlyxMigrateDials() {
     let d = UserDefaults.standard
     let versionKey = "alyx.dials.version"
+    defer { klAlyxMigratePool() }
     guard d.integer(forKey: versionKey) < 2 else { return }
     defer { d.set(2, forKey: versionKey) }
     let five = [AlyxQuality.storageKey, AlyxEdges.storageKey, AlyxView.storageKey,
@@ -1093,6 +1137,25 @@ func klAlyxMigrateDials() {
     d.set(now.effects.rawValue, forKey: AlyxEffects.storageKey)
     d.set(now.texturePool.rawValue, forKey: AlyxTexturePool.storageKey)
     d.set(now.textureCap.rawValue, forKey: AlyxTextureCap.storageKey)
+}
+
+/// Version 3 (2026-12-15): Balanced and Sharp went from a 2560 MB texture pool to 2048. An installation whose
+/// nine dials are exactly one of those two as they were gets the preset as it is now; any other set is somebody's
+/// own and stays.
+private func klAlyxMigratePool() {
+    let d = UserDefaults.standard
+    let versionKey = "alyx.dials.version"
+    guard d.integer(forKey: versionKey) < 3 else { return }
+    defer { d.set(3, forKey: versionKey) }
+    guard d.object(forKey: AlyxTexturePool.storageKey) as? Int == AlyxTexturePool.mb2560.rawValue else { return }
+    for p in [AlyxPreset.balanced, .sharp] {
+        var was = p.dials
+        was.texturePool = .mb2560
+        guard AlyxDials.stored == was else { continue }
+        d.set(p.dials.texturePool.rawValue, forKey: AlyxTexturePool.storageKey)
+        NSLog("[app] Alyx: texture pool 2560 -> \(p.dials.texturePool.rawValue) MB (preset \(p.name) as it is now)")
+        return
+    }
 }
 
 /// The three ways to play that most people choose between, each a set of the
@@ -1140,12 +1203,15 @@ enum AlyxPreset: Int, CaseIterable, Identifiable {
         // session with the steeper step has NOT been measured yet.
         // Sharp is his as well: the same without the three things that
         // save the most — all effects, mild foveation, full output.
+        // Both with a 2048 MB texture pool since 2026-12-15 (2560 before): with the largest picture and 2560
+        // the Distillery ("Jeff") reached 8.13-8.17 GB, and visionOS ends the app at about 8.19 GB (twice on
+        // the M5, 2026-12-07 and 12-11). klAlyxMigrateDials moves an installation that has the old preset stored.
         case .balanced:
             return AlyxDials(quality: Self.large, edges: .two, view: .trimmed, foveation: .strongest, output: .light,
-                             cadence: .second, effects: .fewer, texturePool: .mb2560, textureCap: .k2)
+                             cadence: .second, effects: .fewer, texturePool: .mb2048, textureCap: .k2)
         case .sharp:
             return AlyxDials(quality: Self.large, edges: .two, view: .trimmed, foveation: .on, output: .full,
-                             cadence: .second, effects: .all, texturePool: .mb2560, textureCap: .k2)
+                             cadence: .second, effects: .all, texturePool: .mb2048, textureCap: .k2)
         }
     }
 
