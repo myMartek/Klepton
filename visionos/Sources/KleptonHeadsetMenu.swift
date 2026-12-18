@@ -48,13 +48,14 @@ let klAlyxCheatsOn: Bool = {
 final class KLHeadsetMenu {
     static let shared = KLHeadsetMenu()
 
-    enum Page { case main, graphics, cheats }
+    enum Page { case main, graphics, cheats, chapters }
     enum Action {
         case overlay, open(Page), close, back
         case cheat(String, (Bool) -> String)       // state key, the command for a state
         case give(String)                          // the command
         case metalFX, frameGen, cadence, foveation
         case playArea, quickSave, quickLoad
+        case chapter(Int)                          // Alyx: a chapter's index, or restartChapter / nextChapter
     }
     /// One line of a page, as drawn.
     struct Row {
@@ -75,16 +76,51 @@ final class KLHeadsetMenu {
             ?? (b.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Klepton"
     }()
 
+    /// Half-Life: Alyx's eleven chapters and the map each starts on, and every map in the order they are played
+    /// (the chapter table of the Valve Developer Community's Half-Life: Alyx page, the map files of build
+    /// 25487405). Asked for 2026-12-15 by a player stuck in the lift at the end of "Jeff".
+    static let chapters: [(name: String, map: String)] = [
+        ("Entanglement", "a1_intro_world"), ("The Quarantine Zone", "a2_quarantine_entrance"),
+        ("Is or Will Be", "a2_headcrabs_tunnel"), ("Superweapon", "a3_station_street"),
+        ("The Northern Star", "a3_hotel_lobby_basement"), ("Arms Race", "a3_c17_processing_plant"),
+        ("Jeff", "a3_distillery"), ("Captivity", "a4_c17_zoo"), ("Revelations", "a4_c17_tanker_yard"),
+        ("Breaking and Entering", "a4_c17_water_tower"), ("Point Extraction", "a5_vault"),
+    ]
+    static let mapsInOrder = [
+        "a1_intro_world", "a1_intro_world_2", "a2_quarantine_entrance", "a2_pistol", "a2_hideout",
+        "a2_headcrabs_tunnel", "a2_drainage", "a2_train_yard", "a3_station_street", "a3_hotel_lobby_basement",
+        "a3_hotel_underground_pit", "a3_hotel_interior_rooftop", "a3_hotel_street", "a3_c17_processing_plant",
+        "a3_distillery", "a4_c17_zoo", "a4_c17_tanker_yard", "a4_c17_water_tower", "a4_c17_parking_garage",
+        "a5_vault", "a5_ending",
+    ]
+    static let restartChapter = -1, nextChapter = -2
+    /// The chapter (0-based) a map belongs to: the last chapter that starts at or before it.
+    static func chapter(ofMap m: String) -> Int? {
+        guard let at = mapsInOrder.firstIndex(of: m) else { return nil }
+        return chapters.lastIndex { (mapsInOrder.firstIndex(of: $0.map) ?? .max) <= at }
+    }
+    /// Under `lock`. The chapter a chapter row loads, or nil when "this chapter" is not known yet.
+    private func chapterTarget(_ i: Int) -> Int? {
+        if i >= 0 { return i }
+        guard let m = currentMap, let c = Self.chapter(ofMap: m) else { return nil }
+        if i == Self.nextChapter { return c + 1 < Self.chapters.count ? c + 1 : nil }
+        return c
+    }
+
     private static let cheatEntries: [(en: String, de: String, section: (String, String)?, action: Action)] = [
         // Fly mode (vrfly_enabled) was in the first build and is out on the owner's word (2026-11-17): it takes the
         // head tracking away, and the keyboard it is steered with does not exist here.
         ("God mode", "Godmode (unverwundbar)", ("Switches", "Ein/Aus"), .cheat("god", { _ in "god" })),
         // Asked for 2026-12-11 against Jeff in the Distillery. `notarget` is a toggle that answers "notarget ON/OFF"
-        // like `god`; `ai_disable` is set, never sent bare (in some engines the bare name toggles it), so its state
-        // is what was last sent here — the engine starts with it off.
+        // like `god`. `ai_disable` is a toggle too on this engine – its number is ignored (seen 2026-12-15:
+        // "ai_disable 0" on running AI printed "AI disabled") – and it answers on screen only, so its state is what
+        // was last switched here; the engine starts with it off.
         ("Enemies ignore you", "Gegner ignorieren dich", nil, .cheat("notarget", { _ in "notarget" })),
         ("Freeze enemies", "Gegner einfrieren", nil,
-         .cheat("ai_disable", { "ai_disable \($0 ? 1 : 0)" })),
+         .cheat("ai_disable", { _ in "ai_disable" })),
+        // Asked for by a player 2026-12-15 and left out after a headset run the same night: noclip answered
+        // "noclip ON" but the player could not move through anything (VR locomotion does not use it), and an
+        // "enemies back to normal" row is not needed – switching "Freeze enemies" off brings Jeff back.
         ("Unlimited ammo from the backpack", "Unbegrenzte Munition im Rucksack", nil,
          .cheat("sv_infinite_ammo", { "sv_infinite_ammo \($0 ? 1 : 0)" })),
         ("Bottomless magazine", "Magazin wird nie leer", nil,
@@ -106,6 +142,11 @@ final class KLHeadsetMenu {
     private var on: [String: Bool] = [:]
     private var flashRow = -1, flashText = "", flashUntil = 0.0, flashPage = Page.cheats
     private var note = ""                            // the footer's line, if any
+    /// A chapter row pressed once: the second press on the same row loads it (any move forgets it).
+    private var confirmRow = -1, confirmPage = Page.main
+    /// Alyx: the level being loaded (the loading screen's, `levelLoading`) or the game's console last named
+    /// ("maps/<name>"), for "this chapter" and "next chapter".
+    private var currentMap: String?
     /// Bumped on every change the panel shows; the compositor redraws when it differs.
     private(set) var generation = 0
 
@@ -154,6 +195,7 @@ final class KLHeadsetMenu {
             if klIsAlyx() {
                 e.append((Row(title: t("Quick save", "Schnell speichern")), .quickSave))
                 e.append((Row(title: t("Quick load", "Schnell laden")), .quickLoad))
+                e.append((Row(title: t("Chapters", "Kapitel"), arrow: true), .open(.chapters)))
             }
             if klAlyxCheatsOn { e.append((Row(title: "Cheats", arrow: true), .open(.cheats))) }
             e.append((Row(title: t("Close", "Schließen")), .close))
@@ -180,6 +222,35 @@ final class KLHeadsetMenu {
             }
             e.append((Row(title: t("Back", "Zurück")), .back))
             return e
+        case .chapters:
+            let here = currentMap.flatMap(Self.chapter(ofMap:))
+            var e: [(Row, Action)] = []
+            func row(_ title: String, _ section: String?, _ i: Int, current: Bool = false) {
+                var r = Row(title: title, section: section)
+                if confirmPage == .chapters && confirmRow == e.count {
+                    r.value = t("Sure?", "Sicher?"); r.lit = true
+                } else if current {
+                    r.value = t("Current", "Aktuell"); r.lit = true
+                }
+                r.enabled = chapterTarget(i) != nil
+                r.why = i == Self.nextChapter && here == Self.chapters.count - 1
+                    ? t("This is the last chapter.", "Das ist das letzte Kapitel.")
+                    : t("The current chapter is not known yet: play or load a level first.",
+                        "Das aktuelle Kapitel ist noch unbekannt – erst ein Level spielen oder laden.")
+                e.append((r, .chapter(i)))
+            }
+            let restartTitle = here.map { t("Restart chapter \($0 + 1)", "Kapitel \($0 + 1) neu starten") }
+                ?? t("Restart this chapter", "Dieses Kapitel neu starten")
+            let nextTitle = here.flatMap { $0 + 1 < Self.chapters.count ? $0 + 2 : nil }
+                .map { t("Next chapter (\($0))", "Nächstes Kapitel (\($0))") } ?? t("Next chapter", "Nächstes Kapitel")
+            row(restartTitle, t("Jump", "Springen"), Self.restartChapter)
+            row(nextTitle, nil, Self.nextChapter)
+            for (i, c) in Self.chapters.enumerated() {
+                row(t("Chapter \(i + 1): \(c.name)", "Kapitel \(i + 1): \(c.name)"), i == 0 ? t("All chapters", "Alle Kapitel") : nil,
+                    i, current: i == here)
+            }
+            e.append((Row(title: t("Back", "Zurück")), .back))
+            return e
         case .cheats:
             var e: [(Row, Action)] = Self.cheatEntries.map { c in
                 var r = Row(title: german ? c.de : c.en, section: c.section.map { german ? $0.1 : $0.0 })
@@ -203,7 +274,7 @@ final class KLHeadsetMenu {
         lock.lock(); defer { lock.unlock() }
         return (generation, Snapshot(page: page, cursor: cursor, rows: entries(page).map(\.0), flashRow: flashRow,
                                      flashText: flashText, flashUntil: flashUntil, flashPage: flashPage, note: note,
-                                     console: klAlyxCheatsOn ? kl_lx_netcon_state() : -1))
+                                     console: klIsAlyx() ? kl_lx_netcon_state() : -1))
     }
 
     /// Once a run, before the first hold: the hold is the menu's (kl_metrics_set_chord_menu), and Alyx's console
@@ -227,6 +298,14 @@ final class KLHeadsetMenu {
     /// and a variable's value when its name alone is sent ("sv_infinite_ammo = 1", or with the flags after it).
     private func heard(_ line: String) {
         let l = line.lowercased().trimmingCharacters(in: .whitespaces)
+        if let r = l.range(of: "maps/") {
+            let name = String(l[r.upperBound...].prefix(while: { $0.isLetter || $0.isNumber || $0 == "_" }))
+            if Self.mapsInOrder.contains(name) {
+                lock.lock()
+                if currentMap != name { currentMap = name; generation += 1; NSLog("[menu] level: \(name)") }
+                lock.unlock()
+            }
+        }
         var key: String?, value: Bool?
         if l.hasPrefix("godmode") {
             key = "god"
@@ -259,7 +338,7 @@ final class KLHeadsetMenu {
     func toggleOpen() {
         lock.lock()
         isOpen.toggle()
-        if isOpen { page = .main; cursor = 0; note = "" }
+        if isOpen { page = .main; cursor = 0; note = ""; confirmRow = -1 }
         generation += 1
         let open = isOpen
         lock.unlock()
@@ -290,11 +369,11 @@ final class KLHeadsetMenu {
 
         lock.lock()
         let items = entries(page)
-        if move != 0 { cursor = (cursor + move + items.count) % items.count; note = "" }
+        if move != 0 { cursor = (cursor + move + items.count) % items.count; note = ""; confirmRow = -1 }
         var console: String?, ask = false, closeMenu = false, cheatPrefix = true
         func goBack() {
             let from = page
-            page = .main
+            page = .main; confirmRow = -1
             cursor = entries(.main).firstIndex { if case .open(let p) = $0.1 { return p == from }; return false } ?? 0
         }
         if leave {
@@ -307,7 +386,7 @@ final class KLHeadsetMenu {
                 switch action {
                 case .overlay: kl_metrics_set_visible(kl_metrics_visible() != 0 ? 0 : 1)
                 case .open(let p):
-                    page = p; cursor = 0; note = ""
+                    page = p; cursor = 0; note = ""; confirmRow = -1
                     if p == .cheats { ask = true }
                 case .close: closeMenu = true
                 case .back: goBack()
@@ -354,6 +433,18 @@ final class KLHeadsetMenu {
                 case .quickLoad:
                     console = "load quick"; cheatPrefix = false
                     closeMenu = true
+                case .chapter(let i):
+                    if let c = chapterTarget(i) {
+                        if confirmRow == cursor && confirmPage == page {
+                            console = "map \(Self.chapters[c].map)"; cheatPrefix = false
+                            closeMenu = true; confirmRow = -1
+                            NSLog("[menu] chapter \(c + 1) (\(Self.chapters[c].map))")
+                        } else {
+                            confirmRow = cursor; confirmPage = page
+                            note = t("Press again to load chapter \(c + 1). What happened since the last save is lost.",
+                                     "Nochmal drücken lädt Kapitel \(c + 1). Was seit dem letzten Speichern geschah, geht verloren.")
+                        }
+                    }
                 case .foveation:
                     foveIndex = (foveIndex + 1) % (fove == .alyx ? Self.alyxSteps.count : KleptonRendering.vkFoveationLevels.count)
                     applyFoveation(foveIndex)
@@ -400,6 +491,20 @@ final class KLHeadsetMenu {
     }
 
     private let queue = DispatchQueue(label: "klepton.menu", qos: .userInitiated)
+    /// The level the game is loading, as its loading screen names it (KleptonHologram): the console says it only now
+    /// and then (2026-12-15, a run that loaded a4_c17_zoo had no "maps/" line at all).
+    func levelLoading(_ map: String) {
+        guard Self.mapsInOrder.contains(map) else { return }
+        lock.lock()
+        if currentMap != map { currentMap = map; generation += 1 }
+        lock.unlock()
+    }
+
+    /// A command for the engine that is no cheat, from outside the menu (KLAlyxMemoryGuard).
+    func sendEngine(_ command: String) {
+        queue.async { _ = kl_lx_netcon_send(command) }
+    }
+
     /// A cheat with cheats allowed in front of it: a level loaded since may have put sv_cheats back. Saving and
     /// loading go as they are, so a game without cheats stays one.
     private func sendConsole(_ command: String, cheat: Bool = true) {
@@ -418,10 +523,10 @@ final class KLHeadsetMenu {
 
 enum KLHeadsetMenuPanel {
     /// Laid out on 900 units across; the texture is as tall as the longest page, and a page uses its top.
-    /// Alyx 1120 since its cheats page has 13 rows (1080 high) and 1000 cut the last one off; the other games
-    /// have no cheats page and keep 1000.
+    /// Alyx 1160: its chapters page has 14 rows and two sections (1140 high), its cheats page 13 rows and two
+    /// sections (1080); 1000 cut the last rows off. The other games have neither page and keep 1000.
     static let units = 900
-    static let pixels = (w: 900, h: klIsAlyx() ? 1120 : 1000)
+    static let pixels = (w: 900, h: klIsAlyx() ? 1160 : 1000)
     static let levels = 2
     /// Width in metres at 1.1 m (about 19 degrees).
     static let width: Float = 0.36
@@ -499,12 +604,14 @@ enum KLHeadsetMenuPanel {
             case .main: return (title, t("Menu", "Menü"))
             case .graphics: return (t("Graphics", "Grafik"), t("Changes apply at once, until the game ends", "Änderungen wirken sofort, bis das Spiel endet"))
             case .cheats: return ("Cheats", t("Switch on and off, or take", "Cheats schalten oder Gegenstände holen"))
+            case .chapters: return (t("Chapters", "Kapitel"), t("Press twice: progress since the last save is lost",
+                                                                 "Zweimal drücken: Fortschritt seit dem letzten Speichern geht verloren"))
             }
         }()
         text(ctx, head, x: pad, y: 62, font: titleFont, color: bright, maxWidth: W - pad * 2 - 260)
         text(ctx, sub, x: pad, y: 92, font: smallFont, color: dim, maxWidth: W - pad * 2)
         // Alyx's console, top right on the cheats page: a cheat only works once the game has taken the connection.
-        if s.page == .cheats, s.console >= 0 {
+        if s.page == .cheats || s.page == .chapters, s.console >= 0 {
             let (consoleText, consoleColor): (String, CGColor) =
                 s.console == 2 ? (t("Console connected", "Konsole verbunden"), green)
                 : s.console == 1 ? (t("Console ready", "Konsole bereit"), dim)
