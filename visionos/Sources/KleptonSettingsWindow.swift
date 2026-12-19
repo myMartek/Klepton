@@ -344,8 +344,8 @@ enum KLHelp {
         // Controls, room, game
         case "controllers":
             return KLHelpEntry(en: "Controllers", de: "Controller",
-                               textEN: "Which controllers the game is played with, and how they line up with the game's hands. PlayStation VR2 Sense controllers and an ordinary gamepad work; Surreal Touch where AVP Play offers it.",
-                               textDE: "Mit welchen Controllern gespielt wird und wie sie zu den Händen im Spiel passen. PlayStation-VR2-Sense-Controller und ein gewöhnlicher Gamecontroller funktionieren; Surreal Touch, wo AVP Play es anbietet.")
+                               textEN: "Which controllers the game is played with, and how they line up with the game's hands. PlayStation VR2 Sense controllers and an ordinary gamepad work; Surreal Touch where AVP Play offers it; a pair of Nintendo Joy-Con, one in each hand, as Joy-Con.",
+                               textDE: "Mit welchen Controllern gespielt wird und wie sie zu den Händen im Spiel passen. PlayStation-VR2-Sense-Controller und ein gewöhnlicher Gamecontroller funktionieren; Surreal Touch, wo AVP Play es anbietet; ein Paar Nintendo Joy-Con, einer in jeder Hand, als Joy-Con.")
         case "alignment":
             return KLHelpEntry(en: "Controller alignment", de: "Ausrichtung der Controller",
                                textEN: "Moves and tilts the game's hands against your controllers, live while you play – for a game whose hands sit a little off.",
@@ -1420,7 +1420,7 @@ struct KLControlsPage: View {
     @AppStorage(KleptonControllerMode.preferenceKey) private var controllerMode = KleptonControllerMode.selected().rawValue
     var body: some View {
         KleptonControllerSettingsView().klHelp("controllers")
-        if controllerMode == KleptonControllerMode.standard.rawValue {
+        if controllerMode != KleptonControllerMode.surreal.rawValue {
             KLSection(title: klT("Game controller", "Gamecontroller")) { GamepadStatusView() }
                 .klHelp("controllers")
         }
