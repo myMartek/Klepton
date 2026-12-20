@@ -1879,7 +1879,8 @@ static int kl_fs_rel_sdcard(void) {
     if (v < 0) {
         extern const char *kl_driver_target_name(void);
         const char *t = kl_driver_target_name();
-        v = kl_env_on("KL_FS_REL_SDCARD", t && (strcmp(t, "x5812519008825194") == 0 ||
+        v = kl_env_on("KL_FS_REL_SDCARD", t && (strcmp(t, "x6429437293824115") == 0 ||
+                                                 strcmp(t, "x5812519008825194") == 0 ||
                                                  strcmp(t, "x2773034772778845") == 0 ||
                                                  strcmp(t, "x3231001163584154") == 0 ||
                                                  strcmp(t, "x6074227932599910") == 0));
