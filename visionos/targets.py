@@ -1270,6 +1270,9 @@ GENERIC_ENV = "KLEPTON_GENERIC_TARGET"
 # <files>/obb gave it an empty directory, every "Unable to open archive file",
 # and a loading screen that never ends.
 GENERIC_OBB = {
+    # Thief VR ships loose bundles in Android's obb directory, as listed by the store.
+    # Keep getObbDir() aligned with the directory where the installer stages them.
+    "x6429437293824115": "Android/obb/com.mazetheory.thief",
     # The Room VR also opens its main OBB through the hardcoded Android
     # /sdcard/Android/obb/<package> path after Unity opens it via getObbDir.
     # Stage @obb there so both readers reach the same installed file.
