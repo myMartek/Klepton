@@ -5092,8 +5092,9 @@ connected and active controller (0x60) while no Sense controller is tracked.
 conversion on synthetic hands.
 
 - `KL_OVRP_HANDS=0|1` — hand tracking for this guest. Default on for Elixir
-  (`x3793077684043441`) and Angry Birds VR: Isle of Pigs (`x2718606324833775`),
-  off everywhere else. A tracked Sense controller comes first: while one is
+  (`x3793077684043441`), Angry Birds VR: Isle of Pigs (`x2718606324833775`),
+  Space Atlas VR (`x8016534201745429`) and Cubism (`x2264524423619421`), off
+  everywhere else. A tracked Sense controller comes first: while one is
   there it is the input, without one the hands take over.
 - `KL_OVRP_HANDS_ONLY=0|1` — hands are the input even with Sense controllers
   paired; a controller in a hand is that hand not seen. Default on for Elixir.
