@@ -1820,12 +1820,18 @@ puts the camera on the ground with its hands underneath it.
   successive poses, so a frontend that publishes pose only reports its motion as
   UNKNOWN (OpenXR `velocityFlags == 0`) instead of measured. Default on.
   `KleptonControllers.swift` publishes real motion off the Sense controllers and
-  is unaffected either way; the macOS viewer and the parked default poses go
-  through the pose-only call and are what this derives for. What it must never
+  is unaffected either way; the macOS viewer, the parked default poses and a
+  controller placed by hand tracking (`KL_HAND_DERIVE_VELOCITY`) go through the
+  pose-only call and are what this derives for. What it must never
   go back to is the third option — velocity **zero and valid**, which is not
   silence but the assertion that a controller whose position is changing in the
   same sample is stationary. `kl_openxr` was already careful to distinguish
   those; the zeros defeated it from the publishing side.
+- `KL_HAND_DERIVE_VELOCITY=0` — publish a hand-tracked controller's motion as
+  zeros through `kl_ovrp_set_hand_motion`, as before. Default on: a controller
+  placed by hand tracking has no measured velocity, so its pose goes through the
+  pose-only call and the motion is derived. With the zeros a guest saw a moving
+  hand as stationary: Half-Life: Alyx's gravity-glove flick never pulled.
 - `KL_OVRP_STICK_MOVE=0|1` — move the complete guest tracking rig with the
   left thumbstick, relative to the head's horizontal facing direction. Head and
   both hands receive the same accumulated X/Z offset, so this is artificial

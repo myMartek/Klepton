@@ -3115,9 +3115,25 @@ final class KleptonControllers {
         return rawHand.compactMap { $0 }.filter { now - $0.1 < 0.33 }.map { $0.0 }
     }
 
+    /// `KL_HAND_DERIVE_VELOCITY=0` — publish a hand-tracked controller's zeros as
+    /// before. A controller placed by hand tracking has no measured motion
+    /// (ARKit's HandAnchor reports none), and its zeros through
+    /// kl_ovrp_set_hand_motion are a MEASURED "standing still" while the
+    /// position changes in the same sample — the velocity that
+    /// KL_OVRP_DERIVE_VELOCITY's notes say must never be published. A guest that
+    /// reads motion never saw a hand move at any speed: Half-Life: Alyx's
+    /// gravity gloves (point, hold the grip, flick the wrist back) could not
+    /// pull, and nothing thrown left the hand with any speed (2026-12-14). Such a
+    /// sample goes through the pose-only call instead, which derives the motion
+    /// from successive poses, as for the macOS viewer.
+    private static let deriveHandVelocity = klEnvOn("KL_HAND_DERIVE_VELOCITY", default: true)
+
     /// The common final Oculus seam for Standard and Surreal backends.
     private func submit(_ st: KleptonHandState, hand: Int) {
-        if let p = st.position, let q = st.orientation {
+        if let p = st.position, let q = st.orientation, Self.deriveHandVelocity, !st.fromController,
+           st.linearVelocity == .zero, st.angularVelocity == .zero {
+            kl_ovrp_set_hand_pose(Int32(hand), p.x, p.y, p.z, q.imag.x, q.imag.y, q.imag.z, q.real)
+        } else if let p = st.position, let q = st.orientation {
             kl_ovrp_set_hand_motion(Int32(hand), p.x, p.y, p.z,
                                     q.imag.x, q.imag.y, q.imag.z, q.real,
                                     st.linearVelocity.x, st.linearVelocity.y,
