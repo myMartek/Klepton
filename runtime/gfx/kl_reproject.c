@@ -126,10 +126,13 @@ void kl_reproject_set_srgb_decode(int on) {
 // veil, shadows lifted to grey. Confirmed on device with KL_SRGB_DECODE=1, which
 // the env still overrides either way. Catan VR (x3882524545155280, Unity 2018.4,
 // legacy VR, RGBA16F eye texture) is the same case: its menu looked washed out,
-// "brightness is very high" (2026-10-17).
+// "brightness is very high" (2026-10-17). The Room VR (x2124523024270629, Unity
+// 2018.4, legacy VR, RGBA16F eye texture, PlayerSettings m_ActiveColorSpace =
+// Gamma) is the same again: everything ran, only too bright (2026-12-21).
 int kl_reproject_srgb_default_for_target(const char *t) {
     if (!t) return 0;
     return strcmp(t, "x2544573735586536") == 0 || strcmp(t, "x3882524545155280") == 0 ||
+           strcmp(t, "x2124523024270629") == 0 ||   // The Room VR
            strcmp(t, "x2497738113633933") == 0;   // Bigscreen (Unity 2020.3 Gamma, RGBA8 eye 0x8058)
 }
 

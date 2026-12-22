@@ -25,6 +25,7 @@ int main(void) {
     ok(kl_reproject_srgb_default_for_target("x2497738113633933") == 1, "bigscreen decodes ON");
     ok(kl_reproject_srgb_default_for_target("x2544573735586536") == 1, "sniper stays ON");
     ok(kl_reproject_srgb_default_for_target("x3882524545155280") == 1, "catan stays ON");
+    ok(kl_reproject_srgb_default_for_target("x2124523024270629") == 1, "the room vr decodes ON");
     ok(kl_reproject_srgb_default_for_target("x24882487241367228") == 0, "other title stays OFF");
     ok(kl_reproject_srgb_default_for_target(NULL) == 0, "NULL stays OFF");
     printf("%s bigscreen gamma\n", g_fail ? "FAIL" : "PASS");

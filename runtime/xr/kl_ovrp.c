@@ -5820,6 +5820,11 @@ static void klovrp_grab_trace(int hand, const klovrp_pose *v) {
 //   Space Atlas VR (x8016534201745429): loads Left/RightOVRHand and the
 //   avatar hand-tracking contexts; offer the existing skeleton implementation.
 //
+//   Cubism (x2264524423619421): plays with bare hands or controllers and takes
+//   ovrp_GetHandTrackingEnabled as "the hands are the input now" (see there).
+//   Told no, it drew a bare hand as a Touch controller. Its runtime settings ask
+//   for the OVR hand skeleton, so it reads ovrp_GetHandState, not GetHandState3.
+//
 // Hands are the input — ConnectedControllers/ActiveController say Hands (0x60)
 // and the hand nodes are the wrist — unless a Sense controller is in a hand.
 // While one is, the frontend says so (state 2) and everything is the Touch pair
@@ -5832,7 +5837,8 @@ static int klovrp_hands_title(void) {
         if (!t) return 0;               // asked before the guest is chosen: not kept
         on = kl_env_on("KL_OVRP_HANDS", !strcmp(t, "x3793077684043441") ||
                                         !strcmp(t, "x2718606324833775") ||
-                                        !strcmp(t, "x8016534201745429"));
+                                        !strcmp(t, "x8016534201745429") ||
+                                        !strcmp(t, "x2264524423619421"));
         if (on) fprintf(stderr, "  [hands] hand tracking for %s on (KL_OVRP_HANDS=0 turns it off)\n", t);
     }
     return on;
@@ -13075,10 +13081,19 @@ static int32_t klovrp_hand_unsupported(void) { return OVRP_FAIL_UNSUPPORTED; }
 // current input. Otherwise a successful "false": Maestro (UE4, OculusInput) asks
 // once at start and has a controller path for that answer; unanswered, it
 // stopped on the trampoline.
+//
+// Cubism (x2264524423619421) polls it every frame and picks hands or controllers
+// from this answer alone, so for it the answer is the current input: with the
+// system setting it would never go back to a controller that is picked up.
 static int32_t klovrp_GetHandTrackingEnabled(int *out) {
     ovrp_hit("ovrp_GetHandTrackingEnabled");
     if (!out) return OVRP_FAIL_INVALID_PARAM;
-    *out = klovrp_hands_title();
+    static int current = -1;
+    if (current < 0) {
+        const char *t = kl_driver_target_name();
+        if (t) current = !strcmp(t, "x2264524423619421");
+    }
+    *out = current > 0 ? klovrp_hands_mode() : klovrp_hands_title();
     return OVRP_SUCCESS;
 }
 

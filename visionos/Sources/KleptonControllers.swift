@@ -2794,8 +2794,11 @@ final class KleptonControllers {
             // skeleton (kl_ovrp_set_hand_joints). Before the pose below, which
             // kl_ovrp then ignores for a tracked hand: its node is the wrist.
             if kl_ovrp_hand_tracking_on() != 0 {
-                publishJoints(hand: hand, anchor: hand == 0 ? leftHand : rightHand,
-                              holdsController: accPose != nil || st.fromController)
+                let handAnchor = hand == 0 ? leftHand : rightHand
+                let holds = Self.controllerMustBeHeld
+                    ? controllerInHand(hand, anchor: handAnchor, controller: accPose?.0, input: st)
+                    : accPose != nil || st.fromController
+                publishJoints(hand: hand, anchor: handAnchor, holdsController: holds)
             }
             #if KL_MACHO_GUEST
             // Minecraft: whether this hand's input comes from the hand alone is
@@ -2996,6 +2999,43 @@ final class KleptonControllers {
               + "last place %d, none %d), right seen %d lost %d (estimate %d, last place %d, none %d)",
               l.seen, l.lost, l.estimated, l.kept, l.missing, r.seen, r.lost, r.estimated, r.kept, r.missing)
         jointStats = [(0, 0, 0, 0, 0), (0, 0, 0, 0, 0)]
+    }
+
+    /// Cubism: a Sense controller that is only switched on, lying somewhere, is
+    /// not the input. It was taken for one (connected = held), and the game, given
+    /// neither hands nor a moving controller, stopped at "Controllers not found".
+    private static let controllerMustBeHeld = klTargetName() == "x2264524423619421"
+    private var inHand = [false, false]
+    private var lastPress: [TimeInterval] = [-1000, -1000]
+
+    /// Is this hand's controller in the hand? Yes while it is within reach of the
+    /// wrist (15 cm to take it, 25 cm to let go) and from any press; a hand ARKit
+    /// cannot see keeps its last answer. A controller with no pose counts for two
+    /// seconds after a press.
+    private func controllerInHand(_ hand: Int, anchor: HandAnchor?, controller: SIMD3<Float>?,
+                                  input st: KleptonHandState) -> Bool {
+        let now = CACurrentMediaTime()
+        let was = inHand[hand]
+        if st.fromController, (st.buttons | st.otherButtons | st.pill) != 0
+            || st.indexTrigger > 0.5 || st.handTrigger > 0.5 { lastPress[hand] = now }
+        var distance: Float = -1
+        if now - lastPress[hand] < 2 {
+            inHand[hand] = true
+        } else if let controller {
+            if let anchor, anchor.isTracked {
+                let w = anchor.originFromAnchorTransform.columns.3
+                distance = simd_distance(controller, SIMD3(w.x, w.y, w.z))
+                inHand[hand] = distance < (was ? 0.25 : 0.15)
+            }
+        } else {
+            inHand[hand] = false
+        }
+        if inHand[hand] != was {
+            NSLog("[hands] \(hand == 0 ? "left" : "right") controller "
+                  + (inHand[hand] ? "taken in the hand" : "put down")
+                  + String(format: " (%.2f m from the wrist, -1 = not measured)", distance))
+        }
+        return inHand[hand]
     }
 
     /// One hand's joints to kl_ovrp, in the world the controller poses use
