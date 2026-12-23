@@ -4316,10 +4316,16 @@ written down is a value found twice.
   model tilt, for **-31.963°** about X. If a playtest leaves about five degrees
   forward, try `KL_SENSE_PITCH=-45.037` (= -40.0 total, Beat Saber's own
   Oculus Touch constant).
-- `KL_SENSE_VEL_FRAME=world` — read `AccessoryAnchor.velocity`/`angularVelocity`
-  as already being in tracking space. Default treats them as accessory-local
-  and rotates them by the grip orientation, which is what ALVR does; Apple
-  documents neither, and the two differ only in direction.
+- `KL_SENSE_VEL_FRAME=anchor|world` — which frame `AccessoryAnchor.velocity`/
+  `angularVelocity` are read in. `anchor`, set for `alyx`: the anchor's own, as
+  ARKit documents, carried to the grip with `w x r`. Default: rotated by the grip
+  orientation (34.8° off in pitch on a PS VR2 Sense, but SUPERHOT VR played much
+  worse with `anchor`). `world` takes them as already being in tracking space.
+- `KL_THROW_ASSIST=1` — for 80 ms after the grip is let go, a controller reports
+  the motion of its fastest moment in the 100 ms before (`runtime/xr/kl_throw.h`),
+  with a `[throw]` line per frame of it. On for `alyx`, where 0 turns it off.
+- `KL_XR_LEVER_VELOCITY=1` — an OpenXR action space set off from the hand reports
+  its own velocity (`v + w x r`) instead of the grip's. Set for `alyx`.
 - `KL_HAND_MIRROR=1` — left hand back on ALVR's *mirrored* wrist→grip
   constant. The default left constant is `R · Rx(180)`, forced by four
   playtests.

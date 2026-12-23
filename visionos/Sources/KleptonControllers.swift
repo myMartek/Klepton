@@ -337,15 +337,14 @@ struct KLSenseTune {
         return t
     }
 
-    /// `KL_SENSE_VEL_FRAME=world` — treat `AccessoryAnchor.velocity` as already
-    /// being in tracking space instead of the accessory's own frame.
+    /// `KL_SENSE_VEL_FRAME=anchor|world` — which frame `AccessoryAnchor.velocity`
+    /// and `.angularVelocity` are read in. `anchor` is what ARKit documents ("in the
+    /// local coordinate system") and what Half-Life: Alyx runs with (klAlyxApply).
+    /// The default is still the grip's orientation, after ALVR, 34.8 degrees off on
+    /// a PS VR2 Sense: with `anchor` for every game SUPERHOT VR played much worse
+    /// (the owner, 2026-12-23), so another game gets it once it was tried there.
+    /// `world` takes them as already in tracking space.
     ///
-    /// The default follows ALVR, which rotates both velocities by the grip
-    /// orientation before using them, i.e. reads them as controller-local.
-    /// Apple documents neither frame, and the two differ only in *direction*
-    /// (the magnitude is the same either way), so this is the knob that settles
-    /// it on device: shake the controller along one axis and see which reading
-    /// stays pointed the way your hand went.
     /// `KL_SENSE_PREDICT_MS=<ms>` — how far into the future a Sense controller
     /// pose may be predicted. 0 is the measured pose; the default 50 is the
     /// same horizon `kl_openxr` clamps the HEAD to, so both poses a guest reads
@@ -377,8 +376,14 @@ struct KLSenseTune {
         return kl_app_target_is_steamlink() != 0 ? 0.0 : 50.0
     }()
 
-    static let velocityIsLocal =
-        ProcessInfo.processInfo.environment["KL_SENSE_VEL_FRAME"] != "world"
+    enum VelocityFrame { case anchor, grip, world }
+    static let velocityFrame: VelocityFrame = {
+        switch ProcessInfo.processInfo.environment["KL_SENSE_VEL_FRAME"] {
+        case "world":  return .world
+        case "anchor": return .anchor
+        default:       return .grip
+        }
+    }()
 
     /// `KL_SENSE_VEL_GATE=<m/s>` / `KL_SENSE_VEL_GATE_ANG=<rad/s>` — a NOISE GATE
     /// on the velocity we publish, not a low-pass. visionOS's accessory velocity
@@ -1006,8 +1011,33 @@ final class KleptonControllers {
         // is in — by the UNCORRECTED orientation, because the correction above
         // is a change of convention applied to the pose we report, not a claim
         // about the frame the tracker measured in.
+        //
+        // The accessory's own frame is the ANCHOR's, not `.grip`'s: ARKit states both
+        // values "in the local coordinate system", and on the PS VR2 Sense the grip
+        // is pitched 34.8 degrees against it (`sense frames`, the "tracked" row).
+        // Rotating by the grip's orientation turned every throw by that angle — a
+        // hand moving straight up was published moving up and backwards (measured
+        // 2026-12-23 on a trace from October: moved (-0.03, 0.24, 0.00) m/s, published
+        // (-0.03, 0.22, 0.17)).
         var v = a.velocity, w = a.angularVelocity
-        if KLSenseTune.velocityIsLocal { v = raw.act(v); w = raw.act(w) }
+        switch KLSenseTune.velocityFrame {
+        case .world: break
+        case .grip:  v = raw.act(v); w = raw.act(w)
+        case .anchor:
+            let anchor = a.originFromAnchorTransform
+            let own = simd_quatf(anchor)
+            v = own.act(v); w = own.act(w)
+            // ...and it is the motion of the anchor's origin. The point published
+            // is the grip's, which a turning wrist moves on its own: v + w x r.
+            let o = anchor.columns.3
+            var r = p - SIMD3<Float>(m.columns.3.x, m.columns.3.y, m.columns.3.z)
+            if a.accessory.locations.contains(.grip) {
+                let g = a.coordinateSpace(for: .grip, correction: .none)
+                    .ancestorFromSpaceTransformFloat().matrix.columns.3
+                r += SIMD3<Float>(g.x - o.x, g.y - o.y, g.z - o.z)
+            }
+            v += simd_cross(w, r)
+        }
         // Gate the PUBLISHED velocity: still-hand noise -> 0 (no SteamVR
         // extrapolation jitter), real motion passes nearly untouched (flick
         // stays crisp, and SteamVR still gets the velocity it predicts from, so
@@ -3128,8 +3158,38 @@ final class KleptonControllers {
     /// from successive poses, as for the macOS viewer.
     private static let deriveHandVelocity = klEnvOn("KL_HAND_DERIVE_VELOCITY", default: true)
 
+    /// `KL_THROW_ASSIST=1` — a thing let go flies with the motion the hand had at
+    /// its fastest just before, not with what is left of it when the grip button has
+    /// opened (runtime/xr/kl_throw.h). On for Half-Life: Alyx (klAlyxApply), off
+    /// elsewhere: another game may be tuned to the plain values.
+    private static let throwAssist = klEnvOn("KL_THROW_ASSIST", default: false)
+    private var throwState = [kl_throw_state(), kl_throw_state()]
+    private var throwLogs = 0
+
+    private func assistThrow(_ st: inout KleptonHandState, hand: Int) {
+        var v = [st.linearVelocity.x, st.linearVelocity.y, st.linearVelocity.z]
+        var w = [st.angularVelocity.x, st.angularVelocity.y, st.angularVelocity.z]
+        let r = kl_throw_step(&throwState[hand], CACurrentMediaTime(),
+                              st.handTrigger > 0.5 ? 1 : 0, &v, &w)
+        guard r != 0 else { return }
+        let was = st.linearVelocity
+        st.linearVelocity = SIMD3(v[0], v[1], v[2])
+        st.angularVelocity = SIMD3(w[0], w[1], w[2])
+        // The throw and the few frames it is held for, a line each: what the hand did, what was said.
+        if throwLogs < 600 {
+            throwLogs += 1
+            func say(_ u: SIMD3<Float>) -> String {
+                let s = simd_length(u)
+                return String(format: "%.2f m/s %+.0f deg", s, s > 0.01 ? asin(u.y / s) * 180 / .pi : 0)
+            }
+            NSLog("[throw] hand \(hand) \(r == 1 ? "let go" : "  after"): hand \(say(was)), published \(say(st.linearVelocity))")
+        }
+    }
+
     /// The common final Oculus seam for Standard and Surreal backends.
-    private func submit(_ st: KleptonHandState, hand: Int) {
+    private func submit(_ given: KleptonHandState, hand: Int) {
+        var st = given
+        if Self.throwAssist, st.fromController { assistThrow(&st, hand: hand) }
         if let p = st.position, let q = st.orientation, Self.deriveHandVelocity, !st.fromController,
            st.linearVelocity == .zero, st.angularVelocity == .zero {
             kl_ovrp_set_hand_pose(Int32(hand), p.x, p.y, p.z, q.imag.x, q.imag.y, q.imag.z, q.real)
