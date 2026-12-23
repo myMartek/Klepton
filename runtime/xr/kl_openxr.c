@@ -3786,6 +3786,8 @@ static XrPosef klxr_space_pose_ex(const klxr_space *sp, int *tracked,
                                   float *lin, float *ang, int *motion_known,
                                   const klxr_head_delta *pred) {
     XrPosef base = { {0, 0, 0, 1}, {0, 0, 0} };   // STAGE, and the tracking space
+    const float *measured_at = NULL;              // the point lin/ang belong to
+    float pos[3];
     if (tracked) *tracked = 1;
     if (motion_known) *motion_known = 0;
     if (!sp) return base;
@@ -3847,7 +3849,7 @@ static XrPosef klxr_space_pose_ex(const klxr_space *sp, int *tracked,
         // so a velocity can never be paired with another frame's pose.
         int is_aim = 0;
         int hand = klxr_action_space_hand(sp, &is_aim);
-        float pos[3], quat[4], v[3], a[3];
+        float quat[4], v[3], a[3];
         int hand_kind = klxr_action_space_kind(sp, hand);
         if (klxr_native_kind(hand_kind)) {
             int ok = klxr_native_hand_pose(hand, hand_kind, &base);
@@ -3866,6 +3868,7 @@ static XrPosef klxr_space_pose_ex(const klxr_space *sp, int *tracked,
         if (lin) memcpy(lin, v, sizeof v);
         if (ang) memcpy(ang, a, sizeof a);
         if (motion_known) *motion_known = kl_ovrp_hand_motion_known(hand);
+        measured_at = pos;
     }
 
 klxr_space_offset:
@@ -3880,6 +3883,22 @@ klxr_space_offset:
                                  base.position.y + off.y,
                                  base.position.z + off.z };
     out.orientation = klxr_qmul(base.orientation, sp->offset.orientation);
+    // A velocity is the velocity of the space's ORIGIN, and an action space may sit
+    // away from the hand it follows: xrizer places Half-Life: Alyx's controller
+    // 10 cm from the grip. A turning wrist moves that point by w x r on top of what
+    // the grip does — a metre a second at 10 rad/s, which is most of a flicked
+    // throw. KL_XR_LEVER_VELOCITY=1, set for Alyx; elsewhere it is the grip's.
+    if (measured_at && lin && ang) {
+        static int lever = -1;
+        if (lever < 0) lever = kl_env_on("KL_XR_LEVER_VELOCITY", 0);
+        if (lever) {
+            float rx = out.position.x - measured_at[0], ry = out.position.y - measured_at[1],
+                  rz = out.position.z - measured_at[2];
+            lin[0] += ang[1] * rz - ang[2] * ry;
+            lin[1] += ang[2] * rx - ang[0] * rz;
+            lin[2] += ang[0] * ry - ang[1] * rx;
+        }
+    }
     return out;
 }
 
@@ -10509,6 +10528,55 @@ int kl_openxr_input_selftest(FILE *f) {
         ok &= klxr_st_ok(f, "the aim delta applies on top of the grip pitch",
                          fabsf(a.pose.orientation.x - want_aim)  < 1e-3f &&
                          fabsf(g.pose.orientation.x - want_grip) < 1e-3f);
+    }
+
+    // A space set off from the hand reports its OWN velocity: what it is told must
+    // be what its position does. The hand moves and turns for a millisecond, and the
+    // distance the space covered is compared with the velocity it reported.
+    {
+        XrActionSpaceCreateInfo ai;
+        memset(&ai, 0, sizeof ai);
+        ai.type = XR_TYPE_ACTION_SPACE_CREATE_INFO;
+        ai.action = pose;
+        ai.poseInActionSpace.orientation = (XrQuaternionf){0, 0, 0, 1};
+        ai.poseInActionSpace.position = (XrVector3f){ 0.007f, -0.034f, -0.096f };
+        klxr_StringToPath(&g_instance, "/user/hand/right", &ai.subactionPath);
+        void *off_space = NULL;
+        klxr_CreateActionSpace(&g_session, &ai, &off_space);
+        const float v[3] = { 0.5f, 1.5f, -2.0f }, w[3] = { 9.0f, 3.0f, -4.0f }, dt = 0.004f;
+        const float wn = sqrtf(w[0]*w[0] + w[1]*w[1] + w[2]*w[2]);
+        XrVector3f at[2], lin = {0}, grip_lin = {0};
+        for (int i = 0; i < 2; i++) {
+            // Half the step either side, so the difference is the velocity between.
+            float t = (i ? 0.5f : -0.5f) * dt, s = sinf(wn * t / 2) / wn;
+            kl_ovrp_set_hand_motion(1, 0.2f + v[0]*t, 1.0f + v[1]*t, -0.3f + v[2]*t,
+                                    w[0]*s, w[1]*s, w[2]*s, cosf(wn * t / 2),
+                                    v[0], v[1], v[2], w[0], w[1], w[2]);
+            kl_ovrp_frame_latch();
+            struct { int32_t type; void *next; uint64_t flags; XrVector3f lin, ang; } sv, gv;
+            memset(&sv, 0, sizeof sv); sv.type = KLXR_TYPE_SPACE_VELOCITY; gv = sv;
+            XrSpaceLocation l, g;
+            memset(&l, 0, sizeof l); l.next = &sv;
+            memset(&g, 0, sizeof g); g.next = &gv;
+            klxr_LocateSpace(off_space, stage_sp, 0, &l);
+            klxr_LocateSpace(sp[1], stage_sp, 0, &g);
+            at[i] = l.pose.position;
+            lin.x += sv.lin.x / 2; lin.y += sv.lin.y / 2; lin.z += sv.lin.z / 2;
+            grip_lin = gv.lin;
+        }
+        float ex = (at[1].x - at[0].x) / dt - lin.x, ey = (at[1].y - at[0].y) / dt - lin.y,
+              ez = (at[1].z - at[0].z) / dt - lin.z;
+        float err = sqrtf(ex*ex + ey*ey + ez*ez);
+        float add = sqrtf((lin.x-v[0])*(lin.x-v[0]) + (lin.y-v[1])*(lin.y-v[1]) + (lin.z-v[2])*(lin.z-v[2]));
+        fprintf(f, "  the offset space: velocity off by %.4f m/s, %.2f m/s of it from the turn\n",
+                (double)err, (double)add);
+        ok &= klxr_st_ok(f, "a space off the hand reports the velocity it moves with",
+                         err < 0.02f && add > 0.3f);
+        ok &= klxr_st_ok(f, "...and one at the hand the hand's own",
+                         fabsf(grip_lin.x - v[0]) < 1e-3f && fabsf(grip_lin.y - v[1]) < 1e-3f &&
+                         fabsf(grip_lin.z - v[2]) < 1e-3f);
+        kl_ovrp_set_hand_pose(1, 0.2f, 1.0f, -0.3f, 0, 0, 0, 1);
+        kl_ovrp_frame_latch();
     }
 
     // Haptics: what is checked is that the order REACHES kl_ovrp's queue — the

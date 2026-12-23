@@ -1006,6 +1006,11 @@ func klAlyxApply() {
            // cheats allowed from the start where the setting is on (Settings › Play › Cheats; KleptonHeadsetMenu.swift).
            + " -netconport \(klAlyxNetconPort)" + (klAlyxCheatsOn ? " +sv_cheats 1" : ""), 0)
     setenv("KL_LX_NETCON", "\(klAlyxNetconPort)", 1)
+    // Grenades and bottles fly where they are thrown: the controller's velocity in the frame ARKit measures it in,
+    // that of the point the game follows, and at a release that of the throw (runtime/xr/kl_throw.h).
+    setenv("KL_SENSE_VEL_FRAME", "anchor", 0)
+    setenv("KL_XR_LEVER_VELOCITY", "1", 0)
+    setenv("KL_THROW_ASSIST", "1", 0)
     // The menu in the headset switches foveation while the game runs (KleptonHeadsetMenu.swift): the hooks are put
     // in even where it starts off.
     setenv("KL_VK_FOVEATE_LIVE", "1", 0)

@@ -132,6 +132,8 @@ final class KLHeadsetMenu {
         ("Shotgun", "Schrotflinte", nil, .give("give item_hlvr_weapon_shotgun")),
         ("Health syringe", "Heilspritze", nil, .give("give item_healthvial")),
         ("5× resin", "5× Harz", nil, .give("give item_hlvr_crafting_currency_large")),
+        ("Grenade", "Granate", nil, .give("give item_hlvr_grenade_frag")),
+        ("Alien grenade", "Alien-Granate", nil, .give("give item_hlvr_grenade_xen")),
     ]
 
     // ---- state (under lock) ----
@@ -523,10 +525,10 @@ final class KLHeadsetMenu {
 
 enum KLHeadsetMenuPanel {
     /// Laid out on 900 units across; the texture is as tall as the longest page, and a page uses its top.
-    /// Alyx 1160: its chapters page has 14 rows and two sections (1140 high), its cheats page 13 rows and two
-    /// sections (1080); 1000 cut the last rows off. The other games have neither page and keep 1000.
+    /// Alyx 1220: its cheats page has 15 rows and two sections (1200 high), its chapters page 14 rows and two
+    /// sections (1140); 1000 cut the last rows off. The other games have neither page and keep 1000.
     static let units = 900
-    static let pixels = (w: 900, h: klIsAlyx() ? 1160 : 1000)
+    static let pixels = (w: 900, h: klIsAlyx() ? 1220 : 1000)
     static let levels = 2
     /// Width in metres at 1.1 m (about 19 degrees).
     static let width: Float = 0.36
