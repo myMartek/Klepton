@@ -467,6 +467,9 @@ static uint64_t klplat_called(const char *name) {
 #define KLPLAT_MSG_ACCESS_TOKEN     0x06A85ABEu  // .User_GetAccessToken (Message<string>)
 #define KLPLAT_MSG_ACHIEVEMENT_DEFS 0x03D3458Du  // .Achievements_GetAllDefinitions (empty array)
 #define KLPLAT_MSG_ACHIEVEMENT_PROG 0x4F9FDE1Du  // .Achievements_GetAllProgress (empty array)
+#define KLPLAT_MSG_ACHIEVEMENT_DEFS_BY_NAME 0x629101BCu  // .Achievements_GetDefinitionsByName (empty
+                                                //   array; Spatial Ops' global-metadata, right
+                                                //   after GetAllProgress's)
 #define KLPLAT_MSG_ACHIEVEMENT_PROG_BY_NAME 0x152663B1u  // .Achievements_GetProgressByName (empty array;
                                                 //   Escaping Wonderland's global-metadata)
 #define KLPLAT_MSG_LOGGED_IN_USER  0x436F345Du  // .User_GetLoggedInUser (Message<User>)
@@ -2323,16 +2326,34 @@ static uint64_t klplat_Achievements_GetAllProgress(void) {
 // (x6146292702126753) asks it once its first scene is up, the bare 0 lands on
 // "An unknown error occurred. Request failed." and the game goes no further
 // than its bunny head loading animation (on device, 2026-11-26). Nothing is
-// reported as unlocked. Only that title for now; every other keeps the 0.
+// reported as unlocked. Only that title and Spatial Ops (x5503065683135424,
+// see GetDefinitionsByName below) for now; every other keeps the 0.
 static uint64_t klplat_init_fails(const char *name);
 static uint64_t klplat_Achievements_GetProgressByName(const char **names, int count) {
     (void)names; (void)count;
     const char *t = kl_driver_target_name();
-    if (!(t && strcmp(t, "x6146292702126753") == 0))
+    if (!(t && (strcmp(t, "x6146292702126753") == 0 ||
+                strcmp(t, "x5503065683135424") == 0)))
         return klplat_init_fails("ovr_Achievements_GetProgressByName");
     plat_hit("ovr_Achievements_GetProgressByName");
     return klplat_request("ovr_Achievements_GetProgressByName",
                           KLPLAT_MSG_ACHIEVEMENT_PROG_BY_NAME, 0);
+}
+
+// ...and the definitions of a NAMED set, the same answer as all definitions: an
+// empty AchievementDefinitionArray. Spatial Ops (x5503065683135424) asks it at
+// start; the bare 0 lands on "An unknown error occurred. Request failed." and
+// the game stays on its logo with the music looping, before it ever looks for
+// its backend (on device, 2026-12-23). Nothing is defined, nothing unlocked.
+// Only that title for now; every other keeps the 0.
+static uint64_t klplat_Achievements_GetDefinitionsByName(const char **names, int count) {
+    (void)names; (void)count;
+    const char *t = kl_driver_target_name();
+    if (!(t && strcmp(t, "x5503065683135424") == 0))
+        return klplat_init_fails("ovr_Achievements_GetDefinitionsByName");
+    plat_hit("ovr_Achievements_GetDefinitionsByName");
+    return klplat_request("ovr_Achievements_GetDefinitionsByName",
+                          KLPLAT_MSG_ACHIEVEMENT_DEFS_BY_NAME, 0);
 }
 
 // The rich-presence DESTINATIONS — the places inside the game its developer
@@ -3570,6 +3591,7 @@ static const char *klplat_MessageType_ToString(uint32_t type) {
     case KLPLAT_MSG_ENTITLEMENT:            return "ovrMessage_Entitlement_GetIsViewerEntitled";
     case KLPLAT_MSG_ACCESS_TOKEN:           return "ovrMessage_User_GetAccessToken";
     case KLPLAT_MSG_ACHIEVEMENT_DEFS:       return "ovrMessage_Achievements_GetAllDefinitions";
+    case KLPLAT_MSG_ACHIEVEMENT_DEFS_BY_NAME: return "ovrMessage_Achievements_GetDefinitionsByName";
     case KLPLAT_MSG_RICH_DESTINATIONS:      return "ovrMessage_RichPresence_GetDestinations";
     case KLPLAT_MSG_LOGGED_IN_USER:         return "ovrMessage_User_GetLoggedInUser";
     case KLPLAT_MSG_USER_GET:               return "ovrMessage_User_Get";
@@ -3704,6 +3726,7 @@ static const struct { const char *name; void *fn; } g_plat_impl[] = {
     {"ovr_Message_GetAchievementDefinitionArray", (void *)klplat_Message_GetPayload},
     {"ovr_Achievements_GetAllProgress",        (void *)klplat_Achievements_GetAllProgress},
     {"ovr_Achievements_GetProgressByName",     (void *)klplat_Achievements_GetProgressByName},
+    {"ovr_Achievements_GetDefinitionsByName",  (void *)klplat_Achievements_GetDefinitionsByName},
     // Writes: 0 as before, or an error completion per target (see the handlers).
     {"ovr_Achievements_Unlock",                (void *)klplat_Achievements_Unlock},
     {"ovr_Achievements_AddCount",              (void *)klplat_Achievements_AddCount},

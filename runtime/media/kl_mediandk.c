@@ -380,8 +380,12 @@ static int klm_extractor_enabled(void) {
         // 11-minute run, each pinning SurfaceTexture listener proxies). Let
         // the clips reach the decoder.
         int ruins = target && !strcmp(target, "x6669173709823400");
+        // Spatial Ops (Unity 6, Vulkan) opens with an H.264 clip decoded in
+        // buffer mode, as Mission: ISS's is. Refused, it stayed black with
+        // its music looping (2026-12-23). Let the clip reach the decoder.
+        int spatialops = target && !strcmp(target, "x5503065683135424");
         int default_on = g_video_default > 0 ? 1 : shave ? 0
-                       : (iss || gundam || mixture || ruins) ? 1 : !vk;
+                       : (iss || gundam || mixture || ruins || spatialops) ? 1 : !vk;
         on = kl_env_on("KL_MEDIA_EXTRACTOR", default_on);
         if (on && vk)
             fprintf(stderr, "  [media] video is enabled for this Vulkan "

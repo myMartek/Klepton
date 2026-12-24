@@ -483,7 +483,10 @@ const char *kl_jni_native_sig(const char *cls, const char *name) {
 // each does with it has not been looked at.
 static int klj_lowmem_usage_changed(void) {
     const char *t = kl_driver_target_name();
-    return kl_env_on("KL_LOWMEM_USAGE_CHANGED", t && strcmp(t, "x9386827918099701") == 0);
+    // Spatial Ops (x5503065683135424, Unity 6.0) too: told nothing, it was
+    // ended by the system while a campaign level loaded (2026-12-23).
+    return kl_env_on("KL_LOWMEM_USAGE_CHANGED", t && (strcmp(t, "x9386827918099701") == 0 ||
+                                                      strcmp(t, "x5503065683135424") == 0));
 }
 int kl_jni_low_memory(void) {
     const klj_native *n = NULL, *usage = NULL;

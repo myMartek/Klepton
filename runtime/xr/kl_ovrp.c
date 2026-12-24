@@ -1822,6 +1822,11 @@ static int klovrp_title_cap(const char *t) {
         // centre of this display, and its owner read that as "no anti-aliasing
         // or too little resolution"; at 3840 he called it good enough.
         if (t && strcmp(t, "x5812519008825194") == 0) cap_dflt = 3840;
+        // Spatial Ops (Unity 6, Vulkan): at 3072 its footprint was 7.5 GB with
+        // 680 MB left before a campaign level, and the system ended it while
+        // the level loaded (on device, 2026-12-23). At 2560 (with the
+        // low-memory notice, kl_jni.c) the campaign loads and plays.
+        if (t && strcmp(t, "x5503065683135424") == 0) cap_dflt = 2560;
         // Counter-Strike VR squares what it is told and adds its own 1.1
         // (vr_supersampling): 3072 became 3379x3379 per eye, 22.8 MP a frame
         // against about 10 on the Quest 3 it was tuned for. On device,
@@ -9464,7 +9469,11 @@ static int klovrp_pt_on(void) {
                                                     // Spatial Zombies is mixed reality
                                                     // only; without it the room was black
                                                     // (2026-10-28).
-                                                    !strcmp(t, "x24151641901194680")));
+                                                    !strcmp(t, "x24151641901194680") ||
+                                                    // Spatial Ops is mixed reality only too:
+                                                    // refused, its eye picture stayed black
+                                                    // with the sound running (2026-12-23).
+                                                    !strcmp(t, "x5503065683135424")));
         if (on)
             fprintf(stderr, "  [ovrp] passthrough: offered to the guest — the room shows "
                             "through the eye picture while it submits a passthrough layer\n");
@@ -9897,6 +9906,49 @@ static void klr_build(void) {
             (double)g_room.ext_x[KLR_FLOOR], (double)g_room.ext_y[KLR_FLOOR],
             ceil_i >= 0 ? "seen" : "made", n - KLR_WALL0, walls_seen ? " seen" : " made (a box)");
 }
+// Spatial anchors the GUEST creates (ovrp_CreateSpatialAnchor) — KL_OVRP_ANCHORS.
+// Spatial Ops (x5503065683135424) places one to start its map editor: told
+// UNSUPPORTED, it waited for the anchor to localise, gave up and asked the
+// player to "check that Enhanced Spatial Services are on" (on device,
+// 2026-12-23). An anchor here is a pose held fixed in the tracking space the
+// guest gave it in (the stick-move and EyeLevel shifts undone, as for the
+// room), located as valid and tracked for as long as the run lasts. Saving,
+// erasing and sharing are answered as done for this run only: nothing is
+// written to disk and nothing leaves the headset. Its handles and uuids are
+// apart from the room's.
+//   KL_OVRP_ANCHORS=0|1 — default 1 for Spatial Ops, else 0 (UNSUPPORTED, as before).
+#define KLA_MAX 64
+#define KLA_HANDLE0 0x6b6c00000000b000ull
+typedef struct { float qx, qy, qz, qw, px, py, pz; } kla_posef;
+static struct { int n; kla_posef pose[KLA_MAX]; int live[KLA_MAX]; } g_kla;
+static pthread_mutex_t g_kla_mu = PTHREAD_MUTEX_INITIALIZER;
+static int klovrp_anchors_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *t = kl_driver_target_name();
+        on = kl_env_on("KL_OVRP_ANCHORS", t && !strcmp(t, "x5503065683135424"));
+        if (on) fprintf(stderr, "  [ovrp] anchors: the guest's own spatial anchors are kept for the run (KL_OVRP_ANCHORS)\n");
+    }
+    return on;
+}
+static int kla_index(const uint64_t *space) {
+    if (!space || !klovrp_anchors_on()) return -1;
+    if (*space < KLA_HANDLE0 || *space >= KLA_HANDLE0 + (uint64_t)KLA_MAX) return -1;
+    int i = (int)(*space - KLA_HANDLE0);
+    return (i < g_kla.n && g_kla.live[i]) ? i : -1;
+}
+static void kla_uuid(int i, unsigned char out[16]) {
+    // "klepton-anch" + index: distinct from the room's "klepton-room".
+    static const unsigned char base[16] = { 'k','l','e','p','t','o','n','-','a','n','c','h',0,0,0,0 };
+    memcpy(out, base, 16);
+    out[14] = (unsigned char)((i + 1) >> 8);
+    out[15] = (unsigned char)(i + 1);
+    out[6] = (unsigned char)((out[6] & 0x0f) | 0x40);
+    out[8] = (unsigned char)((out[8] & 0x3f) | 0x80);
+}
+// SpaceComponentType: Locatable 0, Storable 1, Sharable 2 — what a Quest anchor has.
+static int kla_has(int comp) { return comp == 0 || comp == 1 || comp == 2; }
+
 // Which components an anchor has (SpaceComponentType numbers).
 #define KLR_C_LOCATABLE 0
 #define KLR_C_BOUNDED2D 3
@@ -10000,6 +10052,7 @@ static uint64_t klovrp_RetrieveSpaceDiscoveryResults(uint64_t request, klr_resul
 
 static uint64_t klovrp_GetSpaceUuid(const uint64_t *space, unsigned char *uuid) {
     ovrp_hit("ovrp_GetSpaceUuid");
+    { int a = kla_index(space); if (a >= 0) { if (!uuid) return (uint64_t)-1013; kla_uuid(a, uuid); return OVRP_SUCCESS; } }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0 || !uuid) return (uint64_t)-1013;                         // HandleInvalid
@@ -10010,6 +10063,12 @@ static uint64_t klovrp_GetSpaceUuid(const uint64_t *space, unsigned char *uuid) 
 static uint64_t klovrp_EnumerateSpaceSupportedComponents(const uint64_t *space, uint32_t cap,
                                                          uint32_t *count, int32_t *types) {
     ovrp_hit("ovrp_EnumerateSpaceSupportedComponents");
+    if (kla_index(space) >= 0) {
+        if (!count) return (uint64_t)-1013;
+        *count = 3;
+        if (types) for (uint32_t k = 0; k < 3 && k < cap; k++) types[k] = (int32_t)k;
+        return (cap && cap < 3) ? (uint64_t)-1007 : OVRP_SUCCESS;
+    }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0 || !count) return (uint64_t)-1013;
@@ -10024,6 +10083,12 @@ static uint64_t klovrp_EnumerateSpaceSupportedComponents(const uint64_t *space, 
 static uint64_t klovrp_GetSpaceComponentStatus(const uint64_t *space, int32_t comp,
                                                int32_t *enabled, int32_t *pending) {
     ovrp_hit("ovrp_GetSpaceComponentStatus");
+    if (kla_index(space) >= 0) {
+        if (!kla_has(comp)) return (uint64_t)-2005;
+        if (enabled) *enabled = 1;
+        if (pending) *pending = 0;
+        return OVRP_SUCCESS;
+    }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0) return (uint64_t)-1013;
@@ -10037,6 +10102,20 @@ static uint64_t klovrp_SetSpaceComponentStatus(const uint64_t *space, int32_t co
                                                double timeout, uint64_t *request) {
     ovrp_hit("ovrp_SetSpaceComponentStatus");
     (void)timeout;
+    { int a = kla_index(space);
+      if (a >= 0) {
+        if (!kla_has(comp)) return (uint64_t)-2005;
+        pthread_mutex_lock(&g_klr_mu);
+        uint64_t id = ++g_klr_next_req;
+        pthread_mutex_unlock(&g_klr_mu);
+        if (request) *request = id;
+        unsigned char ev[0x30] = {0};
+        uint64_t h = *space; int32_t ok = 0, en = enable != 0;
+        memcpy(ev + 0x00, &id, 8); memcpy(ev + 0x08, &ok, 4); memcpy(ev + 0x10, &h, 8);
+        kla_uuid(a, ev + 0x18); memcpy(ev + 0x28, &comp, 4); memcpy(ev + 0x2C, &en, 4);
+        klovrp_event_push(50u, ev, sizeof ev);
+        return OVRP_SUCCESS;
+      } }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0) return (uint64_t)-1013;
@@ -10072,6 +10151,15 @@ typedef struct { uint64_t flags; klr_posef pose; } klr_location;     // SpaceLoc
 static uint64_t klovrp_LocateSpace2(klr_location *out, const uint64_t *space, int32_t origin) {
     ovrp_hit("ovrp_LocateSpace2");
     (void)origin;
+    { int a = kla_index(space);
+      if (a >= 0) {
+        if (!out) return (uint64_t)-1013;
+        out->flags = 0xF;                                              // valid and tracked
+        kla_posef q = g_kla.pose[a];
+        klovrp_stick_move_offset(&q.px, &q.pz); q.py -= klovrp_origin_y();
+        memcpy(&out->pose, &q, sizeof q);
+        return OVRP_SUCCESS;
+      } }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0 || !out) return (uint64_t)-1013;
@@ -10082,6 +10170,14 @@ static uint64_t klovrp_LocateSpace2(klr_location *out, const uint64_t *space, in
 static uint64_t klovrp_LocateSpace(klr_posef *out, const uint64_t *space, int32_t origin) {
     ovrp_hit("ovrp_LocateSpace");
     (void)origin;
+    { int a = kla_index(space);
+      if (a >= 0) {
+        if (!out) return (uint64_t)-1013;
+        kla_posef q = g_kla.pose[a];
+        klovrp_stick_move_offset(&q.px, &q.pz); q.py -= klovrp_origin_y();
+        memcpy(out, &q, sizeof q);
+        return OVRP_SUCCESS;
+      } }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     int i = space ? klr_index(*space) : -1;
     if (i < 0 || !out) return (uint64_t)-1013;
@@ -10158,8 +10254,94 @@ static uint64_t klovrp_GetSpaceBoundingBox3D(const uint64_t *space, float *bound
 }
 static uint64_t klovrp_DestroySpace(const uint64_t *space) {
     ovrp_hit("ovrp_DestroySpace");
+    { int a = kla_index(space); if (a >= 0) { g_kla.live[a] = 0; return OVRP_SUCCESS; } }
     if (!klovrp_scene_on()) return OVRP_FAIL_UNSUPPORTED;
     return (space && klr_index(*space) >= 0) ? OVRP_SUCCESS : (uint64_t)-1013;
+}
+
+// ovrp_CreateSpatialAnchor(const ovrpSpatialAnchorCreateInfo *, ovrpUInt64 *requestId).
+// CreateInfo: BaseTracking (int) 0x0, PoseInSpace (Posef: quat xyzw, vec3) 0x4,
+// Time (double) 0x20. Completed through EventType.SpatialAnchorCreateComplete
+// (49): RequestId 0x0, Result 0x8, Space 0x10, Uuid 0x18.
+static uint64_t klovrp_CreateSpatialAnchor(const unsigned char *info, uint64_t *request) {
+    ovrp_hit("ovrp_CreateSpatialAnchor");
+    if (!klovrp_anchors_on()) return OVRP_FAIL_UNSUPPORTED;
+    if (!info || !request) return OVRP_FAIL_INVALID_PARAM;
+    kla_posef p;
+    memcpy(&p, info + 4, sizeof p);
+    // Held in the space the room lives in: undo the shifts LocateSpace applies.
+    float zx = 0, zz = 0;
+    klovrp_stick_move_offset(&zx, &zz);
+    p.px -= zx; p.pz -= zz; p.py += klovrp_origin_y();
+    pthread_mutex_lock(&g_kla_mu);
+    if (g_kla.n >= KLA_MAX) { pthread_mutex_unlock(&g_kla_mu); return (uint64_t)-1006; }   // LimitReached
+    int i = g_kla.n++;
+    g_kla.pose[i] = p;
+    g_kla.live[i] = 1;
+    pthread_mutex_unlock(&g_kla_mu);
+    pthread_mutex_lock(&g_klr_mu);
+    uint64_t id = ++g_klr_next_req;
+    pthread_mutex_unlock(&g_klr_mu);
+    *request = id;
+    unsigned char ev[0x28] = {0};
+    uint64_t h = KLA_HANDLE0 + (uint64_t)i; int32_t ok = 0;
+    memcpy(ev + 0x00, &id, 8); memcpy(ev + 0x08, &ok, 4); memcpy(ev + 0x10, &h, 8);
+    kla_uuid(i, ev + 0x18);
+    klovrp_event_push(49u, ev, sizeof ev);
+    fprintf(stderr, "  [ovrp] anchors: #%d created at (%.2f, %.2f, %.2f), request %#llx\n",
+            i, (double)p.px, (double)p.py, (double)p.pz, (unsigned long long)id);
+    return OVRP_SUCCESS;
+}
+
+// ovrp_SaveSpaces(uint32 count, const ovrpSpace *spaces, ovrpUInt64 *requestId)
+// and ovrp_EraseSpaces(uint32 count, const ovrpSpace *spaces, uint32 uuidCount,
+// const ovrpUuid *uuids, ovrpUInt64 *requestId) — the 1.97 persistence pair,
+// completed through EventType SpacesSaveResult (302) / SpacesEraseResult (303)
+// (both read out of Spatial Ops' running EventType enum, 2026-12-23):
+// RequestId 0x0, Result 0x8. Spatial Ops saves each anchor it creates and
+// stopped at "Failed to save anchor ... FailureUnsupported". The anchors are
+// kept for the run anyway, so the save is answered for the anchors this run
+// holds; they are not written anywhere and do not outlive the run.
+static uint64_t kla_complete(uint32_t type, const char *what, uint64_t *request, int32_t result) {
+    pthread_mutex_lock(&g_klr_mu);
+    uint64_t id = ++g_klr_next_req;
+    pthread_mutex_unlock(&g_klr_mu);
+    *request = id;
+    unsigned char ev[0x10] = {0};
+    memcpy(ev + 0x00, &id, 8); memcpy(ev + 0x08, &result, 4);
+    klovrp_event_push(type, ev, sizeof ev);
+    fprintf(stderr, "  [ovrp] anchors: %s -> %d, request %#llx\n", what, result, (unsigned long long)id);
+    return OVRP_SUCCESS;
+}
+static uint64_t klovrp_SaveSpaces(uint32_t count, const uint64_t *spaces, uint64_t *request) {
+    ovrp_hit("ovrp_SaveSpaces");
+    if (!klovrp_anchors_on()) return OVRP_FAIL_UNSUPPORTED;
+    if (!request || (count && !spaces)) return OVRP_FAIL_INVALID_PARAM;
+    for (uint32_t k = 0; k < count; k++)
+        if (kla_index(&spaces[k]) < 0) return (uint64_t)-1013;          // HandleInvalid
+    return kla_complete(302u, "save", request, 0);
+}
+static uint64_t klovrp_EraseSpaces(uint32_t count, const uint64_t *spaces, uint32_t nuuid,
+                                   const unsigned char *uuids, uint64_t *request) {
+    ovrp_hit("ovrp_EraseSpaces");
+    (void)nuuid; (void)uuids;
+    if (!klovrp_anchors_on()) return OVRP_FAIL_UNSUPPORTED;
+    if (!request || (count && !spaces)) return OVRP_FAIL_INVALID_PARAM;
+    return kla_complete(303u, "erase", request, 0);
+}
+// ovrp_ShareSpaces2(const ovrpShareSpacesInfo *, ovrpUInt64 *requestId): share
+// anchors with a GROUP (a uuid), which on a Quest is uploaded so that other
+// headsets in the room find them — "Enhanced Spatial Services". Spatial Ops
+// shares each anchor of its map with its session's group and stopped there.
+// There is no other headset and no cloud here: on this one headset the share
+// is complete, which is what the guest sees on a Quest alone in its room.
+// Completed through EventType SpaceShareToGroupsComplete (58): RequestId 0x0,
+// Result 0x8. The info is not read: nothing leaves this device.
+static uint64_t klovrp_ShareSpaces2(const void *info, uint64_t *request) {
+    ovrp_hit("ovrp_ShareSpaces2");
+    if (!klovrp_anchors_on()) return OVRP_FAIL_UNSUPPORTED;
+    if (!info || !request) return OVRP_FAIL_INVALID_PARAM;
+    return kla_complete(58u, "share to group (this headset only)", request, 0);
 }
 // The same room for OpenXR. A guest on Meta's OpenXR backend (MR Utility Kit:
 // xrDiscoverSpacesMETA, xrGetSpaceRoomLayoutFB, ...) asks kl_openxr, not
@@ -14386,6 +14568,10 @@ static const struct { const char *name; void *fn; } g_ovrp_impl[] = {
     {"ovrp_GetSpaceBoundary2D", (void *)klovrp_GetSpaceBoundary2D},
     {"ovrp_GetSpaceBoundingBox3D", (void *)klovrp_GetSpaceBoundingBox3D},
     {"ovrp_DestroySpace", (void *)klovrp_DestroySpace},
+    {"ovrp_CreateSpatialAnchor", (void *)klovrp_CreateSpatialAnchor},
+    {"ovrp_SaveSpaces", (void *)klovrp_SaveSpaces},
+    {"ovrp_EraseSpaces", (void *)klovrp_EraseSpaces},
+    {"ovrp_ShareSpaces2", (void *)klovrp_ShareSpaces2},
     {"ovrp_GetNodeFrustum2", (void *)klovrp_GetNodeFrustum2},
     // Real implementations only so that the frame boundary can be *observed* —
     // both still answer ovrpSuccess and neither has an out-param. This is the
@@ -15071,7 +15257,12 @@ static const char *const g_ovrp_absent[] = {
 //   ovrp_GetBoundaryConfigured/Geometry2/Geometry3 — KL_OVRP_BOUNDARY
 //   ovrp_SetUserIPD/IPD2/EyeHeight2 — DeoVR Classic (x2382576078453818), fix 100
 //   ovrp_ShowSystemUI — Cosmodread (x3688751474502123), KL_OVRP_CONFIRM_QUIT
+//   ovrp_CreateSpatialAnchor/SaveSpaces/EraseSpaces/ShareSpaces2 — Spatial Ops
+//     (x5503065683135424), fix 137, KL_OVRP_ANCHORS
 static int kl_ovrp_gated_out(const char *name) {
+    if (!strcmp(name, "ovrp_CreateSpatialAnchor") || !strcmp(name, "ovrp_SaveSpaces") ||
+        !strcmp(name, "ovrp_EraseSpaces") || !strcmp(name, "ovrp_ShareSpaces2"))
+        return !klovrp_anchors_on();
     if (!strcmp(name, "ovrp_SetUserIPD") || !strcmp(name, "ovrp_SetUserIPD2") ||
         !strcmp(name, "ovrp_SetUserEyeHeight2"))
         return !kl_driver_target_is_deovr();
