@@ -1350,35 +1350,41 @@ final class KleptonControllers {
         }
 
         var l = PadHalf(), r = PadHalf()
-        l.stick = SIMD2(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
-        r.stick = SIMD2(g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value)
-        // The D-pad has no counterpart on a Touch controller. Menus are walked
-        // with the left stick, so that is what it stands in for.
-        if simd_length_squared(l.stick) < 0.15 * 0.15 {
-            let d = SIMD2(g.dpad.xAxis.value, g.dpad.yAxis.value)
-            if simd_length_squared(d) > 0.25 { l.stick = d }
-        }
-        l.indexTrigger = g.leftTrigger.value;  r.indexTrigger = g.rightTrigger.value
-        l.handTrigger = g.leftShoulder.isPressed ? 1 : 0
-        r.handTrigger = g.rightShoulder.isPressed ? 1 : 0
-
-        // The four face buttons, through this game's layout (see FaceMap). A
-        // and B live in the right controller's word, X and Y in the left one.
-        func press(_ touch: String) {
-            switch touch {
-            case "a": r.buttons |= OVRPRawButton.a; r.touches |= OVRPRawButton.a
-            case "b": r.buttons |= OVRPRawButton.b; r.touches |= OVRPRawButton.b
-            case "x": l.buttons |= OVRPRawButton.x; l.touches |= OVRPRawButton.x
-            default:  l.buttons |= OVRPRawButton.y; l.touches |= OVRPRawButton.y
+        if Self.joyConLayout {
+            // The Joy-Con controller type: see readJoyConLayout.
+            readJoyConLayout(&l, &r)
+        } else {
+            l.stick = SIMD2(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
+            r.stick = SIMD2(g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value)
+            // The D-pad has no counterpart on a Touch controller. Menus are walked
+            // with the left stick, so that is what it stands in for.
+            if simd_length_squared(l.stick) < 0.15 * 0.15 {
+                let d = SIMD2(g.dpad.xAxis.value, g.dpad.yAxis.value)
+                if simd_length_squared(d) > 0.25 { l.stick = d }
             }
+            l.indexTrigger = g.leftTrigger.value;  r.indexTrigger = g.rightTrigger.value
+            l.handTrigger = g.leftShoulder.isPressed ? 1 : 0
+            r.handTrigger = g.rightShoulder.isPressed ? 1 : 0
+
+            // The four face buttons, through this game's layout (see FaceMap). A
+            // and B live in the right controller's word, X and Y in the left one.
+            func press(_ touch: String) {
+                switch touch {
+                case "a": r.buttons |= OVRPRawButton.a; r.touches |= OVRPRawButton.a
+                case "b": r.buttons |= OVRPRawButton.b; r.touches |= OVRPRawButton.b
+                case "x": l.buttons |= OVRPRawButton.x; l.touches |= OVRPRawButton.x
+                default:  l.buttons |= OVRPRawButton.y; l.touches |= OVRPRawButton.y
+                }
+            }
+            let map = Self.faceMap
+            if g.buttonA.isPressed { press(map.cross) }
+            if g.buttonB.isPressed { press(map.circle) }
+            if g.buttonX.isPressed { press(map.square) }
+            if g.buttonY.isPressed { press(map.triangle) }
+            if g.leftThumbstickButton?.isPressed == true  { l.buttons |= OVRPRawButton.lThumbstick }
+            if g.rightThumbstickButton?.isPressed == true { r.buttons |= OVRPRawButton.rThumbstick }
+            if g.buttonMenu.isPressed || g.buttonOptions?.isPressed == true { l.buttons |= OVRPRawButton.start }
         }
-        let map = Self.faceMap
-        if g.buttonA.isPressed { press(map.cross) }
-        if g.buttonB.isPressed { press(map.circle) }
-        if g.buttonX.isPressed { press(map.square) }
-        if g.buttonY.isPressed { press(map.triangle) }
-        if g.leftThumbstickButton?.isPressed == true  { l.buttons |= OVRPRawButton.lThumbstick }
-        if g.rightThumbstickButton?.isPressed == true { r.buttons |= OVRPRawButton.rThumbstick }
         // A trigger that is merely rested on reads a few percent; the bit is
         // the click, so it waits for a real pull. The analog value is passed on
         // as it is.
@@ -1386,9 +1392,8 @@ final class KleptonControllers {
         if r.indexTrigger > 0.1 { r.buttons |= OVRPRawButton.rIndexTrigger; r.touches |= OVRPRawButton.rIndexTrigger }
         if l.handTrigger > 0 { l.buttons |= OVRPRawButton.lHandTrigger }
         if r.handTrigger > 0 { r.buttons |= OVRPRawButton.rHandTrigger }
-        // Start on the LEFT word, where an OVRPlugin guest looks for it and
-        // where the Touch profile has `menu/click`.
-        if g.buttonMenu.isPressed || g.buttonOptions?.isPressed == true { l.buttons |= OVRPRawButton.start }
+        // Start goes on the LEFT word, where an OVRPlugin guest looks for it and
+        // where the Touch profile has `menu/click` (set in either branch above).
 
         // A thumb on the stick, and the direction bits snap turn and menus read
         // — both synthesised from the analog position exactly as for the Sense
@@ -1416,6 +1421,99 @@ final class KleptonControllers {
                 if now.right { h.buttons |= OVRPRawButton.rThumbstickRight }
             }
             pad[hand] = h
+        }
+    }
+
+    // MARK: - Joy-Con layout
+
+    /// The Joy-Con controller type (KleptonControllerMode.joycon; on a launch
+    /// line, KL_GAMEPAD_LAYOUT=joycon) — a pair of Nintendo Joy-Con as the two Touch
+    /// controllers, laid out by the labels printed on them rather than by
+    /// position, and read from EVERY connected gamepad (a pair can arrive as
+    /// one combined controller or as two halves):
+    ///
+    ///     right half:  R  -> right grip (hand trigger)    ZR -> right index trigger
+    ///                  A  -> A                            B  -> B
+    ///                  stick / click -> right thumbstick / click
+    ///     left half:   L  -> left grip (hand trigger)     ZL -> left index trigger
+    ///                  arrow Right -> X                   arrow Down -> Y
+    ///                  stick / click -> left thumbstick / click
+    ///     + or −       -> Start (the menu button)
+    ///
+    /// The arrows are buttons here, not the left stick, so pressing X or Y never
+    /// moves the player. Joy-Con X and Y and the arrows Up/Left press nothing.
+    /// The hands only say WHERE the two controllers are: with a gamepad
+    /// connected a pinch pulls no trigger, and the game is offered no finger
+    /// joints (KleptonControllerMode.applyEnvironment), so the guest's hands
+    /// follow these buttons as they do with Touch controllers. Every gamepad and
+    /// the first press of every button are logged once ("[ctrl] joycon"), which
+    /// is how a half that GameController reports differently shows itself.
+    static let joyConLayout: Bool = {
+        let on = KleptonControllerMode.selected() == .joycon
+            || ProcessInfo.processInfo.environment["KL_GAMEPAD_LAYOUT"]?.lowercased() == "joycon"
+        if on { NSLog("[ctrl] joycon layout on: R/ZR/A/B right, L/ZL/Right=X/Down=Y left; pose from the hands") }
+        return on
+    }()
+    private var joyConSeen = Set<String>()
+    private var joyConPressed = Set<String>()   // bounded: one entry per distinct button
+
+    /// Every connected controller with a gamepad profile, except a Sense one.
+    static func allGamepads() -> [GCController] {
+        GCController.controllers().filter { c in
+            guard c.extendedGamepad != nil else { return false }
+            if #available(visionOS 26.0, *) { return c.productCategory != GCProductCategorySpatialController }
+            return true
+        }
+    }
+
+    /// The buttons printed "A" and "B". GameController names its four face
+    /// buttons by POSITION (buttonA is the lower one), and on a Nintendo pad the
+    /// lower one is printed B; the glyph each one reports says which is which.
+    /// Without glyphs: Nintendo positions for a Nintendo pad, else the usual.
+    private static func labelledAB(_ g: GCExtendedGamepad, _ c: GCController) -> (a: GCControllerButtonInput?, b: GCControllerButtonInput?) {
+        let four = [g.buttonA, g.buttonB, g.buttonX, g.buttonY]
+        func glyph(_ b: GCControllerButtonInput) -> String { (b.sfSymbolsName ?? "").lowercased() }
+        let a = four.first { glyph($0).hasPrefix("a.") }, b = four.first { glyph($0).hasPrefix("b.") }
+        if a != nil || b != nil { return (a, b) }
+        let name = "\(c.vendorName ?? "") \(c.productCategory)".lowercased()
+        let nintendo = name.contains("joy-con") || name.contains("nintendo") || name.contains("pro controller")
+        return nintendo ? (g.buttonB, g.buttonA) : (g.buttonA, g.buttonB)
+    }
+
+    private func readJoyConLayout(_ l: inout PadHalf, _ r: inout PadHalf) {
+        for c in Self.allGamepads() {
+            guard let g = c.extendedGamepad else { continue }
+            let who = "\(c.vendorName ?? "?") [\(c.productCategory)]"
+            let (btnA, btnB) = Self.labelledAB(g, c)
+            if !joyConSeen.contains(who) {
+                joyConSeen.insert(who)
+                func d(_ b: GCControllerButtonInput?) -> String { "\(b?.localizedName ?? "-")/\(b?.sfSymbolsName ?? "-")" }
+                NSLog("[ctrl] joycon gamepad: \(who) — A=\(d(btnA)) B=\(d(btnB)) "
+                      + "buttonA=\(d(g.buttonA)) buttonB=\(d(g.buttonB)) buttonX=\(d(g.buttonX)) buttonY=\(d(g.buttonY)) "
+                      + "L=\(d(g.leftShoulder)) ZL=\(d(g.leftTrigger)) R=\(d(g.rightShoulder)) ZR=\(d(g.rightTrigger))")
+            }
+            let ls = SIMD2(g.leftThumbstick.xAxis.value, g.leftThumbstick.yAxis.value)
+            let rs = SIMD2(g.rightThumbstick.xAxis.value, g.rightThumbstick.yAxis.value)
+            if simd_length_squared(ls) > simd_length_squared(l.stick) { l.stick = ls }
+            if simd_length_squared(rs) > simd_length_squared(r.stick) { r.stick = rs }
+            // Joy-Con shoulders and triggers are digital: 0 or 1.
+            l.handTrigger = max(l.handTrigger, g.leftShoulder.isPressed ? 1 : 0)
+            r.handTrigger = max(r.handTrigger, g.rightShoulder.isPressed ? 1 : 0)
+            l.indexTrigger = max(l.indexTrigger, g.leftTrigger.isPressed ? 1 : g.leftTrigger.value)
+            r.indexTrigger = max(r.indexTrigger, g.rightTrigger.isPressed ? 1 : g.rightTrigger.value)
+            if btnA?.isPressed == true { r.buttons |= OVRPRawButton.a; r.touches |= OVRPRawButton.a }
+            if btnB?.isPressed == true { r.buttons |= OVRPRawButton.b; r.touches |= OVRPRawButton.b }
+            if g.dpad.right.isPressed { l.buttons |= OVRPRawButton.x; l.touches |= OVRPRawButton.x }
+            if g.dpad.down.isPressed { l.buttons |= OVRPRawButton.y; l.touches |= OVRPRawButton.y }
+            if g.leftThumbstickButton?.isPressed == true  { l.buttons |= OVRPRawButton.lThumbstick }
+            if g.rightThumbstickButton?.isPressed == true { r.buttons |= OVRPRawButton.rThumbstick }
+            if g.buttonMenu.isPressed || g.buttonOptions?.isPressed == true { l.buttons |= OVRPRawButton.start }
+
+            // The first press of each button, by GameController's name and printed glyph.
+            for b in c.physicalInputProfile.allButtons where b.isPressed {
+                let p = "\(who): \(b.localizedName ?? "?") (\(b.sfSymbolsName ?? "-"))"
+                if joyConPressed.insert(p).inserted { NSLog("[ctrl] joycon first press: \(p)") }
+            }
         }
     }
 
@@ -1980,6 +2078,12 @@ final class KleptonControllers {
     /// strong enough that a guest amplitude of 1.0 played at full intensity is
     /// not what the guest meant by it.
     private static let gain = klEnvFloat("KL_HAPTICS_GAIN", 0.25)
+    /// `KL_HAPTICS_GAIN_JOYCON` — the same for a Joy-Con, whose actuator is far
+    /// weaker than a Sense controller's. Default 0.5: ALVR's 0.7 for anything
+    /// but PSVR2 was too strong in Half-Life: Alyx, 0.4 a little weak (2026-12-14).
+    private static let joyConGain = klEnvFloat("KL_HAPTICS_GAIN_JOYCON", 0.5)
+    /// The scale for the device each hand's engine is on. Guarded by `lock`.
+    private var hapticGain: [Float] = [KleptonControllers.gain, KleptonControllers.gain]
     /// `KL_HAPTICS_SHARPNESS` — CoreHaptics's second axis, which OVRPlugin has
     /// no equivalent of (see kl_ovrp.h on why frequency is not in the seam).
     /// 1.0 is ALVR's constant: crisp, which is what a note cut is.
@@ -2083,7 +2187,8 @@ final class KleptonControllers {
                 }
                 continue
             }
-            let level = live ? min(max(amplitude * Self.gain, 0), 1) : 0
+            lock.lock(); let g = hapticGain[hand]; lock.unlock()
+            let level = live ? min(max(amplitude * g, 0), 1) : 0
             traceBurst(hand: hand, level: level, at: now)
             // Hand the level to the haptics queue without ever waiting on it.
             // If the previous item is still in flight (the queue is inside an
@@ -2241,6 +2346,27 @@ final class KleptonControllers {
         }
     }
 
+    /// Which controller vibrates for a hand: its Sense controller, as before; in the Joy-Con
+    /// layout, with no Sense controller for that hand, the Joy-Con — a single one by its name
+    /// ("Joy-Con (L)" / "Joy-Con (R)"), the pair (one GCController, "Joy-Con (L/R)") by its
+    /// own half (see hapticsEngine).
+    @available(visionOS 26.0, *)
+    private func hapticTarget(for hand: Int) -> (GCController, GCHapticsLocality?)? {
+        if let sense = Self.spatialControllers().first(where: { Self.hand(of: $0) == hand }) {
+            return (sense, nil)
+        }
+        guard Self.joyConLayout else { return nil }
+        let pads = Self.allGamepads()
+        let own = hand == 0 ? ["(L)", "(Left)"] : ["(R)", "(Right)"]
+        if let single = pads.first(where: { c in own.contains { (c.vendorName ?? "").hasSuffix($0) } }) {
+            return (single, .default)
+        }
+        guard let pair = pads.first(where: { c in
+            !["(L)", "(Left)", "(R)", "(Right)"].contains { (c.vendorName ?? "").hasSuffix($0) }
+        }) else { return nil }
+        return (pair, hand == 0 ? .leftHandle : .rightHandle)
+    }
+
     private func hapticsEngine(for hand: Int) -> CHHapticEngine? {
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock()
@@ -2253,8 +2379,8 @@ final class KleptonControllers {
         // when the daemon is down, and a daemon mid-crash answers nobody.
         if now < retryAt { return nil }
         guard #available(visionOS 26.0, *) else { return nil }
-        guard let device = Self.spatialControllers().first(where: { Self.hand(of: $0) == hand })
-        else { return nil }
+        guard let target = hapticTarget(for: hand) else { return nil }
+        let (device, handle) = target
         guard let haptics = device.haptics else {
             noteHaptics("[cp] haptics: \(device.vendorName ?? "controller") reports none")
             return nil
@@ -2263,7 +2389,18 @@ final class KleptonControllers {
         // asks for `.leftHandle`/`.rightHandle` first because its reference
         // device is one gamepad with two grips; a Sense controller *is* the
         // hand, and asking it for a handle it does not have returns nil.
-        var made = haptics.createEngine(withLocality: .default)
+        // A Joy-Con pair is ONE controller with two grips: its handle first, as ALVR asks. The pair
+        // names its halves "JoyCon (L)" / "JoyCon (R)" among its localities; .leftHandle and
+        // .rightHandle are not among them and buzzed BOTH halves (2026-12-14).
+        var wanted = handle
+        if let h = handle, h == .leftHandle || h == .rightHandle {
+            let half = h == .leftHandle ? "(L)" : "(R)"
+            if let named = haptics.supportedLocalities.first(where: { $0.rawValue.hasSuffix(half) }) {
+                wanted = named
+            }
+        }
+        var made = wanted.flatMap { haptics.createEngine(withLocality: $0) }
+        if made == nil { made = haptics.createEngine(withLocality: .default) }
         if made == nil { made = haptics.createEngine(withLocality: .all) }
         if made == nil, let any = haptics.supportedLocalities.first {
             made = haptics.createEngine(withLocality: any)
@@ -2292,9 +2429,12 @@ final class KleptonControllers {
             armHapticsBackoff(hand, at: now)
             return nil
         }
-        NSLog("[cp] haptics: hand \(hand) engine up on \(device.vendorName ?? "?")")
+        NSLog("[cp] haptics: hand \(hand) engine up on \(device.vendorName ?? "?")"
+              + (wanted.map { " (\($0.rawValue))" } ?? "")
+              + "; localities \(haptics.supportedLocalities.map(\.rawValue).sorted())")
         lock.lock()
         hapticEngine[hand] = engine
+        hapticGain[hand] = handle == nil ? Self.gain : Self.joyConGain   // nil: a Sense controller
         hapticEngineUpAt[hand] = ProcessInfo.processInfo.systemUptime
         lock.unlock()
         return engine

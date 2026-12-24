@@ -17,10 +17,8 @@ struct KleptonControllerSettingsView: View {
     var boxed = true
 
     var body: some View {
-        // AVP Play's "Surreal Touch support" off: only standard controllers, nothing to choose.
-        if !KleptonControllerMode.available {
-            EmptyView()
-        } else if boxed {
+        // AVP Play's "Surreal Touch support" off: Standard and Joy-Con only (KleptonControllerMode.choices).
+        if boxed {
             GroupBox(klT("Controllers", "Controller")) { controls }
         } else {
             controls
@@ -30,8 +28,13 @@ struct KleptonControllerSettingsView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
             Picker(klT("Controller Type", "Controllertyp"), selection: $mode) {
-                Text(klT("Standard Controllers", "Standard-Controller")).tag(KleptonControllerMode.standard)
-                Text("Surreal Touch").tag(KleptonControllerMode.surreal)
+                ForEach(KleptonControllerMode.choices(), id: \.self) { choice in
+                    switch choice {
+                    case .standard: Text(klT("Standard Controllers", "Standard-Controller")).tag(choice)
+                    case .surreal: Text("Surreal Touch").tag(choice)
+                    case .joycon: Text("Joy-Con").tag(choice)
+                    }
+                }
             }
             .disabled(session.started || session.adjustingControllers)
             .onChange(of: mode) { _, value in
@@ -41,7 +44,11 @@ struct KleptonControllerSettingsView: View {
             Text(klT("Choose before starting. To change after playing, quit and reopen this game. Your choice is kept for this game.",
                      "Vor dem Start wählen. Nach dem Spielen das Spiel beenden und erneut öffnen. Die Wahl wird für dieses Spiel gespeichert."))
                 .font(.callout).foregroundStyle(.secondary)
-            if mode == .surreal, KleptonSurrealSDK.enabled {
+            if mode == .joycon {
+                Text(klT("Hold a Joy-Con in each hand. Your hands place the two controllers in the game; every button comes from the Joy-Con, and the game's vibration goes to them. Right Joy-Con: R grip, ZR trigger, A and B. Left Joy-Con: L grip, ZL trigger, arrow Right is X, arrow Down is Y. + or − opens the menu. Pinching does nothing while they are connected.",
+                         "Halte in jeder Hand einen Joy-Con. Deine Hände platzieren die beiden Controller im Spiel; alle Tasten kommen vom Joy-Con, und die Vibration des Spiels geht an sie. Rechter Joy-Con: R Greifen, ZR Abzug, A und B. Linker Joy-Con: L Greifen, ZL Abzug, Pfeil rechts ist X, Pfeil unten ist Y. + oder − öffnet das Menü. Solange sie verbunden sind, löst Zusammendrücken der Finger nichts aus."))
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if mode == .surreal, KleptonSurrealSDK.enabled {
                 // KleptonSurrealSDK: nothing below this branch is used, but the button settings.
                 Text(klT("Surreal Interactive's own software connects the controllers when the game starts and aligns them by itself. They only need to be paired in Settings → Bluetooth and turned on; there is nothing to pair or calibrate here.",
                          "Die Software von Surreal Interactive verbindet die Controller beim Spielstart und richtet sie selbst aus. Sie müssen nur in den Einstellungen unter Bluetooth gekoppelt und eingeschaltet sein; hier gibt es nichts zu koppeln oder zu kalibrieren."))
