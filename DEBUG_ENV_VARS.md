@@ -167,7 +167,8 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   (`x5340130476095884`), Demeo (`x3634830803298285`), Richie's Plank Experience
   (`x1642239225880682`), Synth Riders (`x2436558143118760`), LES MILLS BODYCOMBAT
   (`x4015163475201433`), DreamSpace (`x9449316705178989`), Cubism
-  (`x2264524423619421`) and Spatial Zombies (`x24151641901194680`), 0 for
+  (`x2264524423619421`), Spatial Zombies (`x24151641901194680`) and Spatial Ops
+  (`x5503065683135424`), 0 for
   everyone else,
   who are told "unsupported" as before. A layer filed through
   `ovrp_EnqueueSubmitLayer2` (Unity) counts like one in `ovrp_EndFrame4`'s
@@ -1174,8 +1175,8 @@ The guest's own memory management, and the three seams that used to disable it.
 - `KL_LOWMEM_USAGE_CHANGED=0|1` — (`runtime/kl_jni.c`) a guest with no
   `nativeLowMemory` is told through Unity 6.2's
   `UnityPlayer.nativeMemoryUsageChanged(Critical)` instead, on the player the
-  lifecycle runs on. Default 1 for BattleGroupVR2 (`x9386827918099701`), else
-  0: another Unity 6.2 title is told nothing under pressure, as before, and
+  lifecycle runs on. Default 1 for BattleGroupVR2 (`x9386827918099701`) and
+  Spatial Ops (`x5503065683135424`), else 0: another Unity 6.2 title is told nothing under pressure, as before, and
   what each does when told has not been looked at.
 
 ## Guest storage (`runtime/kl_jni.c`)
@@ -2547,6 +2548,12 @@ puts the camera on the ground with its hands underneath it.
   origin as its geometry. Off, the boundary answers say "none, size 0".
   Angry Birds VR: Isle of Pigs fits its levels to the play area. Default 1 for
   `x2718606324833775`, else 0.
+- `KL_OVRP_ANCHORS=0|1` — (`kl_ovrp.c`) keep the spatial anchors an OVRPlugin
+  guest creates (`ovrp_CreateSpatialAnchor`) for the length of the run, located
+  as valid and tracked. Saving, erasing and sharing them are answered as done:
+  nothing is written to disk and nothing leaves the headset. Off, they are
+  unsupported and the entry points answer as before. Default 1 for Spatial Ops
+  (`x5503065683135424`), else 0.
 - `KL_OVRP_NO_TRACKERS=0|1` — answer the tracker nodes 5..8 (the Rift's
   external sensors) as a Quest does: not present, not tracked, identity at the
   origin. Off, they report the head pose like every unmapped node. Angry Birds
