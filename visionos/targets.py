@@ -1552,6 +1552,12 @@ STORE_DEFAULTS = {
     # kl_app.c (KL_UNITY_QUIT_EXITS), kl_driver.c (KL_UNITY_QUIT_TEARDOWN) and
     # kl_glfb.c (KL_GLFB_EYE_CLEAR).
     "x3327317663977182": {"foveation": False, "foveation_reset": 1},
+    # Action Hero (Fast Travel Games, Steam Android build, UE 5.4.4 mobile Vulkan,
+    # 2x MSAA with KL_VK_NO_TRANSIENT): foveation MUST stay off — kl_fove hit
+    # G10/G11 split-pass refusals (indirect draw + subpass input) and left
+    # 594k stale expand-fence waits before crashing the Vision Pro (on device,
+    # 2026-12-25). picture_reset=2 clears any previously stored "high" choice.
+    "x4688290": {"foveation": False, "vk_foveation": "off", "picture_reset": 2},
 }
 
 

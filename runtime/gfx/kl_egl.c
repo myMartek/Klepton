@@ -782,9 +782,14 @@ static const char *klgl_identity(int renderer) {
     // DisableVulkanSupport is gated on SRC_GpuFamily matching Adreno, Mali or
     // PowerVR, the package has no ES 3.1, and as "Klepton GLES" it stopped at
     // "This device does not support Vulkan" (headset log 2026-10-19).
+    // Action Hero (x4688290, Steam Android build, UE 5.4.4) opens a GLES
+    // context, probes libvulkan.so (vkCreateInstance + vkEnumeratePhysicalDevices
+    // succeed), and still puts up "This device does not support Vulkan but the
+    // app was not packaged with ES 3.1 support" — the same DeviceProfile gate.
     if (kl_driver_target_is_moss() || (t && (strcmp(t, "x2897337400373711") == 0 ||
               strcmp(t, "x5190288877703616") == 0 ||
-              strcmp(t, "x8826022237415280") == 0)))
+              strcmp(t, "x8826022237415280") == 0 ||
+              strcmp(t, "x4688290") == 0)))
         return renderer ? "Adreno (TM) 650" : "Qualcomm";
     // Vampire: The Masquerade - Justice asks the same string which headset it
     // is on: UJukeboxBlueprintLibrary::ResolveHMD sets Quest 1, 2 or 3 from

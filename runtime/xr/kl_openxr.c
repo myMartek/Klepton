@@ -4954,8 +4954,11 @@ static XrResult klxr_SuggestInteractionProfileBindings(
             // whose grab is that key: the hand closed on the grip (its pose is
             // the axis, squeeze/value) and the weapon in the tutorial could not
             // be picked up (on device, 2026-10-23, both hands "not recognised").
+            // ...and Action Hero (x4688290, Steam Android build, UE 5.4.4):
+            // both oculustouch_*_grip_click bindings came out "not recognised".
             if (kind == KLXR_SRC_NONE && strcmp(suffix, "/input/squeeze") == 0 &&
-                (klxr_moss_from_steam() || klxr_target_is("x9269393463181825"))) {
+                (klxr_moss_from_steam() || klxr_target_is("x9269393463181825") ||
+                 klxr_target_is("x4688290"))) {
                 kind = KLXR_SRC_BUTTON;
                 bit  = hand ? KL_OVRP_RAW_RHAND_TRIGGER : KL_OVRP_RAW_LHAND_TRIGGER;
             }

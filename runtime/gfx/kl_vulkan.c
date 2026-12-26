@@ -4662,7 +4662,10 @@ static VkResult VKAPI_CALL klvk_CreateImage(VkDevice dev, const VkImageCreateInf
     // Vulkan, 2x MSAA pipelines that read a subpass input): once past its
     // startup sequences, a broken picture in blocks, different per eye (on
     // device, 2026-11-23).
-    //   default 1 for those seven titles, else 0
+    // Action Hero (x4688290, UE 5.4.4 mobile, Vulkan, 2x MSAA pipelines that
+    // read a subpass input): starts with sound, but movement leaves trails and
+    // everything in the game renders as black outlines (on device, 2026-12-25).
+    //   default 1 for those eight titles, else 0
     static int no_transient = -1;
     if (no_transient < 0) {
         extern const char *kl_driver_target_name(void);
@@ -4674,7 +4677,8 @@ static VkResult VKAPI_CALL klvk_CreateImage(VkDevice dev, const VkImageCreateInf
                                        !strcmp(t, "x5223884527630557") ||
                                        !strcmp(t, "x2719294624823942") ||
                                        !strcmp(t, "x5420468924659233") ||
-                                       !strcmp(t, "x2562090053828017")));
+                                       !strcmp(t, "x2562090053828017") ||
+                                       !strcmp(t, "x4688290")));
     }
     if (ci && (ci->usage & 0x40u) && no_transient) {
         mod = *ci;
