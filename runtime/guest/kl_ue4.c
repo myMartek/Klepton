@@ -942,6 +942,8 @@ typedef void (*ue4_fn_ssIIs)(void *, void *, void *, void *, int, int, void *);
 // UE 4.26+ grew a TargetSDKVersion int as the 2nd arg of
 // nativeSetAndroidVersionInformation: (String, int, String, String, String, String).
 typedef void (*ue4_fn_sIssss)(void *, void *, void *, int, void *, void *, void *, void *);
+// UE 5.4+ adds ProductName as a 7th arg (String).
+typedef void (*ue4_fn_sIsssss)(void *, void *, void *, int, void *, void *, void *, void *, void *);
 // (String, String): the Redpoint EOS plugin's nativeSetEOSCacheDirectories.
 typedef void (*ue4_fn_ss)(void *, void *, void *, void *);
 // (String[]): nativeSetConfigRulesVariables.
@@ -1146,6 +1148,15 @@ static void kl_ue4_java_create(FILE *out) {
     if (is_425) {
         UE4_CALL(out, "nativeSetAndroidVersionInformation", ue4_fn_sssss,
                  jrel, jmake, jmodel, jbuild, jloc);
+    } else if (ue4_tgt && strcmp(ue4_tgt, "x4688290") == 0) {
+        // Action Hero (UE 5.4.4) declares nativeSetAndroidVersionInformation as
+        // (String, int, String, String, String, String, String), with ProductName
+        // as the 7th parameter; without it the callee reads stack garbage as a
+        // jstring ("[jni] expected a java/lang/String, got an untagged pointer").
+        void *jprod = kl_jni_new_string(kl_jni_build_string("PRODUCT"));
+        UE4_CALL(out, "nativeSetAndroidVersionInformation", ue4_fn_sIsssss,
+                 jrel, 32 /* TargetSDKVersion — informational to the engine */,
+                 jmake, jmodel, jbuild, jloc, jprod);
     } else {
         UE4_CALL(out, "nativeSetAndroidVersionInformation", ue4_fn_sIssss,
                  jrel, 32 /* TargetSDKVersion — informational to the engine */,

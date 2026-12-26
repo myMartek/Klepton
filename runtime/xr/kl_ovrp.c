@@ -1941,6 +1941,13 @@ static int klovrp_title_cap(const char *t) {
         // visionos/targets.py. Unfoveated he measured 4032 as its rung and 5120
         // as too much (a third of the frame rate, 6.3 GB peak).
         if (t && strcmp(t, "batman") == 0) cap_dflt = 4608;
+        // Action Hero (x4688290, Steam Android build, UE 5.4.4 mobile Vulkan,
+        // 2x MSAA with KL_VK_NO_TRANSIENT): at 3072 (3072x2468) the GPU takes
+        // 12-22 ms/frame with head-turn judder; at 2176 (2176x1748) compositor
+        // drops hit 0/379 but heavy close-object scenes still dipped guest FPS
+        // to 58-85 (on device, 2026-12-25). Foveation (kl_fove) crashed the
+        // headset on G10/G11 split passes, so cap at 1920 (~1920x1542) instead.
+        if (t && strcmp(t, "x4688290") == 0) cap_dflt = 1920;
         // Moss: the display's own size, with foveated rendering at "high" (targets.py) and the game's own
         // 1.5x held to it (KL_OVRP_EYE_DESC_CAP). The owner's setting on the headset, 2026-10-13: "hoch ist
         // definitiv besser"; 8 ms of GPU a frame.
