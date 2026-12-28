@@ -172,6 +172,36 @@ void kl_reproject_set_eye_color(const float scale[4], const float offset[4]) {
 // guest's frame thread and read by the compositor's, like the colour above.
 static volatile int s_eye_alpha;
 void kl_reproject_set_eye_alpha(int mode) { s_eye_alpha = mode; }
+// What the samples have shown the alpha to mean: 0 while they have not, else
+// KL_EYE_ALPHA_COVERAGE or _INVERSE, for the rest of the run.
+static volatile int s_room_alpha;
+int kl_reproject_room_wants_sample(void) { return s_eye_alpha == KL_EYE_ALPHA_BLACK; }
+void kl_reproject_room_sample(const uint8_t *px, uint32_t n) {
+    // [black, nearly black, lit][alpha 0, between, alpha 255]
+    uint32_t c[3][3] = {{0}};
+    for (uint32_t i = 0; i < n; i++, px += 4) {
+        int m = px[0] > px[1] ? px[0] : px[1];
+        if (px[2] > m) m = px[2];
+        c[m <= 2 ? 0 : m <= 10 ? 1 : 2][px[3] == 0 ? 0 : px[3] == 255 ? 2 : 1]++;
+    }
+    uint32_t black = c[0][0] + c[0][1] + c[0][2], lit = c[2][0] + c[2][1] + c[2][2];
+    int says = 0;
+    if (n && black >= n / 20 && lit >= n / 50) {
+        if (c[0][0] >= black / 20 * 19 && c[2][2] >= lit / 10 * 8) says = KL_EYE_ALPHA_COVERAGE;
+        if (c[0][2] >= black / 20 * 19 && c[2][0] >= lit / 10 * 8) says = KL_EYE_ALPHA_INVERSE;
+    }
+    static int last, run, samples;
+    run = says && says == last ? run + 1 : says ? 1 : 0;
+    last = says;
+    int learned = !s_room_alpha && run >= 3;
+    if (learned) s_room_alpha = says;
+    if (samples++ < 12 || samples % 20 == 0 || learned)
+        fprintf(stderr, "  [xr] room alpha: %u px; alpha 0/between/255 of black %u/%u/%u, nearly "
+                        "black %u/%u/%u, lit %u/%u/%u — %s\n", n,
+                c[0][0], c[0][1], c[0][2], c[1][0], c[1][1], c[1][2], c[2][0], c[2][1], c[2][2],
+                s_room_alpha == KL_EYE_ALPHA_COVERAGE ? "read as coverage"
+                : s_room_alpha == KL_EYE_ALPHA_INVERSE ? "read inversely" : "black is the room");
+}
 
 static const char kl_msl_reproject[] =
 "#include <metal_stdlib>\n"
@@ -223,9 +253,11 @@ static const char kl_msl_reproject[] =
 "                                  uint eyeAlpha)\n"
 "{\n"
 "    float4 t = tex.sample(samp, uv, slice);\n"
+"    float3 c = srgbDecode != 0u ? kl_srgb_to_linear(t.rgb) : t.rgb;\n"
 "    float a = eyeAlpha == 2u ? 1.0 - t.a : t.a;\n"
-"    return float4(srgbDecode != 0u ? kl_srgb_to_linear(t.rgb) : t.rgb,\n"
-"                  saturate(a));\n"
+// Black is the room (4): full from code value 5 of 255 up, a short ramp below.
+"    if (eyeAlpha == 4u) a = max(c.r, max(c.g, c.b)) * (1.0 / 0.0015);\n"
+"    return float4(c, saturate(a));\n"
 "}\n"
 "\n"
 // `slice` travels as a flat varying because the fragment stage has no
@@ -438,7 +470,7 @@ static const char kl_msl_reproject[] =
 // to clear to transparent while this is in force (KleptonCompositor does).
 // Not for an underlay (3): its hole has to keep alpha 0, which a discard over
 // an opaque clear would not.
-"    if ((in.eyeAlpha == 1u || in.eyeAlpha == 2u) && c.a < 0.004 && max(c.r, max(c.g, c.b)) < 0.004)\n"
+"    if ((in.eyeAlpha == 1u || in.eyeAlpha == 2u || in.eyeAlpha == 4u) && c.a < 0.004 && max(c.r, max(c.g, c.b)) < 0.004)\n"
 "        discard_fragment();\n"
 // The guest's own fade (ovrp_SetColorScaleAndOffset), before the matte: a
 // picture faded to black is black, not whatever the key colour makes of it.
@@ -924,6 +956,7 @@ kl_reproject_uniforms kl_reproject_build(const kl_ovrp_render_pose *rendered, in
         u.color_offset[i] = s_eye_offset[i];
     }
     u.eye_alpha = (uint32_t)s_eye_alpha;
+    if (u.eye_alpha == KL_EYE_ALPHA_BLACK && s_room_alpha) u.eye_alpha = (uint32_t)s_room_alpha;
 
     if (rendered && rendered->serial) {
         const float *t = rendered->tangents[(unsigned)eye > 1 ? 0 : eye];

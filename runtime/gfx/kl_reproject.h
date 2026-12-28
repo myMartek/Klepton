@@ -176,8 +176,18 @@ enum {
     // film): the alpha is written out as it is, nothing is discarded, and the
     // underlay fills in by 1 - alpha. The pass sets alpha back to 1 after it.
     KL_EYE_ALPHA_UNDERLAY = 3,
+    // The guest asks for the room but does not say its alpha means anything
+    // (Puzzling Places): black is the room, until kl_reproject_room_sample has
+    // seen that the alpha does tell the two apart.
+    KL_EYE_ALPHA_BLACK    = 4,
 };
 void kl_reproject_set_eye_alpha(int mode);
+// Is KL_EYE_ALPHA_BLACK in force, so that samples of the picture are wanted?
+int  kl_reproject_room_wants_sample(void);
+// `n` pixels of the eye picture, four bytes each with alpha last. Logs how the
+// alpha of the black pixels and of the lit ones is spread, and once three
+// samples running agree, reads the alpha as they say instead of keying black.
+void kl_reproject_room_sample(const uint8_t *px, uint32_t n);
 // The values every kl_reproject_build puts there from now on. Scale 1, offset
 // 0 is the picture unchanged.
 void kl_reproject_set_eye_color(const float scale[4], const float offset[4]);

@@ -1947,6 +1947,24 @@ static klj_val klj_call_common(void *env, void *self, void *mid, char want,
                 KLJ_LOG("%s.%s%s — analytics SDK, dropped (no host to report to)",
                         w->cls, w->name, w->sig);
             }
+            // Puzzling Places (x3530820, GameAnalytics' Unreal plugin) runs
+            // strlen over what getABTestingId() returned, unchecked: NULL ended
+            // it seconds into the start (headset crash reports 2026-12-27
+            // 19:23 and 19:24, KERN_INVALID_ADDRESS at 0). The SDK's String
+            // getters answer "" when there is no value, or the default the
+            // caller handed in, never null. For this title only.
+            const char *t = kl_driver_target_name();
+            const char *ret = strchr(w->sig, ')');
+            if (i == 0 && t && strcmp(t, "x3530820") == 0 &&
+                ret && strcmp(ret, ")Ljava/lang/String;") == 0) {
+                if (strcmp(w->sig, "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") == 0) {
+                    klj_val argv[KLJ_MAX_ARGS];
+                    int argc = va ? klj_decode_args(w->sig, va, argv)
+                                  : klj_decode_args_a(w->sig, args, argv);
+                    if (argc == 2 && argv[1].l) return argv[1];
+                }
+                return (klj_val){ .l = kl_jni_new_string("") };
+            }
             return zero;
         }
 

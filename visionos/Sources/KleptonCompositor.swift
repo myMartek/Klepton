@@ -2910,6 +2910,8 @@ final class KleptonCompositor {
 
         traceGazeMaps(raw)
 
+        sampleRoomAlpha(cmd)
+
         var encoded = 0
         for drawable in drawables {
             // Per drawable, not once: each one is presented separately and each
@@ -4708,6 +4710,44 @@ final class KleptonCompositor {
         }
         return drawn
     }
+
+    /// About twice a second while a guest shows the room without saying what
+    /// its alpha means: 24 rows of its left picture, for the runtime to find out
+    /// (kl_reproject_room_sample).
+    private func sampleRoomAlpha(_ cmd: MTLCommandBuffer) {
+        guard kl_reproject_room_wants_sample() != 0, projLayerCount > 0 else { return }
+        roomSampleN += 1
+        var slice: Int32 = 0
+        guard roomSampleN % 45 == 0, projLayers[0].slot.0 >= 0,
+              let t = kl_glfb_eye_mtl_texture(0, projLayers[0].slot.0, &slice) else { return }
+        let tex = Unmanaged<MTLTexture>.fromOpaque(t).takeUnretainedValue() as MTLTexture
+        let formats: [MTLPixelFormat] = [.rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb]
+        let rows = 24, stride = (tex.width * 4 + 255) & ~255
+        guard formats.contains(tex.pixelFormat), tex.sampleCount == 1, tex.height >= rows,
+              let buf = device.makeBuffer(length: stride * rows, options: .storageModeShared),
+              let blit = cmd.makeBlitCommandEncoder() else { return }
+        for r in 0..<rows {
+            blit.copy(from: tex, sourceSlice: Int(slice), sourceLevel: 0,
+                      sourceOrigin: MTLOrigin(x: 0, y: (2 * r + 1) * tex.height / (2 * rows), z: 0),
+                      sourceSize: MTLSize(width: tex.width, height: 1, depth: 1),
+                      to: buf, destinationOffset: r * stride,
+                      destinationBytesPerRow: stride, destinationBytesPerImage: stride)
+        }
+        blit.endEncoding()
+        let width = tex.width
+        cmd.addCompletedHandler { b in
+            guard b.status == .completed else { return }
+            // The rows closed up, without the padding behind each.
+            var px = [UInt8](repeating: 0, count: width * 4 * rows)
+            px.withUnsafeMutableBytes { p in
+                for r in 0..<rows {
+                    memcpy(p.baseAddress! + r * width * 4, buf.contents() + r * stride, width * 4)
+                }
+            }
+            kl_reproject_room_sample(px, UInt32(width * rows))
+        }
+    }
+    private var roomSampleN = 0
 
     /// The identity unwarp grid, built once. The per-layer pass binds this
     /// rather than `unwarpGrid`'s: a layer's picture is a whole guest swapchain

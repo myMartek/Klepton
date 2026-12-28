@@ -1948,6 +1948,11 @@ static int klovrp_title_cap(const char *t) {
         // to 58-85 (on device, 2026-12-25). Foveation (kl_fove) crashed the
         // headset on G10/G11 split passes, so cap at 1920 (~1920x1542) instead.
         if (t && strcmp(t, "x4688290") == 0) cap_dflt = 1920;
+        // Puzzling Places (x3530820, UE 5.4.4 mobile Vulkan): renders 1.75 times
+        // what it is recommended — 3072x2464 became 5376x4312 an eye (on
+        // device, 2026-12-27) — and its scene targets are real memory now
+        // (KL_VK_NO_TRANSIENT). 1760 here is about 3080x2464 drawn.
+        if (t && strcmp(t, "x3530820") == 0) cap_dflt = 1760;
         // Moss: the display's own size, with foveated rendering at "high" (targets.py) and the game's own
         // 1.5x held to it (KL_OVRP_EYE_DESC_CAP). The owner's setting on the headset, 2026-10-13: "hoch ist
         // definitiv besser"; 8 ms of GPU a frame.
@@ -9583,6 +9588,16 @@ void kl_ovrp_openxr_frame_end(void) {
                         "ovrp_EnqueueSubmitLayer2, shape %s) — eye alpha %s\n",
                 live ? "LIVE" : "off", klovrp_shape_name(g_pt_enq_shape),
                 !live ? "opaque" : forced == 0 ? "opaque" : forced == 2 ? "inverse" : "coverage");
+}
+
+// The same for an OpenXR guest that asks for the room itself, by ending its
+// frames with the ALPHA_BLEND environment blend mode (kl_openxr.c,
+// klxr_room_blend_frame). `alpha` is KL_EYE_ALPHA_*.
+void kl_ovrp_openxr_room(int room, int alpha) {
+    extern void kl_reproject_set_eye_alpha(int mode);
+    if (room) g_pt_frames_since = 0;
+    else if (g_pt_frames_since < 1000000u) g_pt_frames_since++;
+    kl_reproject_set_eye_alpha(room ? alpha : 0);
 }
 
 static void klovrp_pt_submits(const void *layer_submits, int count) {

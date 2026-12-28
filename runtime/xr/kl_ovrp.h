@@ -730,6 +730,7 @@ int  kl_ovrp_eyeless_black(void);
 // Passthrough"): the room is meant to show wherever the frame has no picture,
 // so no black goes behind it — neither the one above nor the mixed space's.
 int  kl_ovrp_passthrough_live(void);
+void kl_ovrp_openxr_room(int room, int alpha);
 // The play area the start window's room measuring is using, its extent across
 // the floor in metres (KleptonBoundary, when it takes a room or the stationary
 // circle). From then on the Guardian answers report it (kl_ovrp.c,

@@ -176,6 +176,13 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   never in `ovrp_EndFrame4`) it is counted at `xrEndFrame`
   (`kl_ovrp_openxr_frame_end`), the eye alpha read as coverage unless
   `KL_OVRP_PT_ALPHA` says otherwise. Log lines start `[ovrp] passthrough:`.
+- `KL_XR_ROOM_BLEND=0|1` — (`kl_openxr.c`) offer an OpenXR guest the
+  `ALPHA_BLEND` environment blend mode (after `OPAQUE`) and
+  `XR_FB_composition_layer_alpha_blend`; while its frames end in that mode the
+  room shows where its projection layer is transparent, or black where the
+  layer does not say it has alpha (until samples of the picture show that it
+  does: `[xr] room alpha:`). Default 1 for Puzzling
+  Places (`x3530820`), else 0. Log lines start `[xr] room blend:`.
 - `KL_OVRP_PT_LUT=0|1` — (`kl_ovrp.c`) accept passthrough colour look-up
   tables (`ovrp_Create/Update/DestroyPassthroughColorLut`, and a
   MaxColorLutResolution of 64 in the capabilities) without applying them:

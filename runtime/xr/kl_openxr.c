@@ -877,6 +877,16 @@ static int klxr_target_is(const char *name) {
     const char *t = kl_driver_target_name();
     return t && !strcmp(t, name);
 }
+// KL_XR_ROOM_BLEND=0|1 — offer XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND beside
+// OPAQUE: the room shows where a frame submitted with it is transparent.
+// Default 1 for Puzzling Places (x3530820), whose passthrough mode is this and
+// did nothing without it (on device, 2026-12-27), else 0: a guest that takes
+// the mode unasked would leave its background transparent.
+static int klxr_room_blend_on(void) {
+    static int on = -1;
+    if (on < 0) on = kl_env_on("KL_XR_ROOM_BLEND", klxr_target_is("x3530820"));
+    return on;
+}
 static int klxr_moss_from_steam(void) {
     extern const char *kl_driver_target_name(void);
     const char *t = kl_driver_target_name();
@@ -910,7 +920,8 @@ enum { KLXR_GATE_ALWAYS = 0,      // unconditional
        KLXR_GATE_BRINK_HANDS = 7,          // ...BRINK Traveler only
        KLXR_GATE_BRINK_DEPTH = 8,          // ...BRINK Traveler, unless KL_XR_DEPTH=0
        KLXR_GATE_HAND_TRACKING = 9,        // ...BRINK Traveler and Half-Life: Alyx (see below)
-       KLXR_GATE_META_HEADSET_ID = 10 };   // ...Hot Dogs, Horseshoes & Hand Grenades 2 only (see below)
+       KLXR_GATE_META_HEADSET_ID = 10,     // ...Hot Dogs, Horseshoes & Hand Grenades 2 only (see below)
+       KLXR_GATE_ROOM_BLEND = 11 };        // ...Puzzling Places only (klxr_room_blend_on)
 
 static const struct { const char *name; uint32_t version; int gate; } g_extensions[] = {
     { "XR_KHR_opengl_es_enable",       10, KLXR_GATE_ALWAYS },
@@ -1054,6 +1065,11 @@ static const struct { const char *name; uint32_t version; int gate; } g_extensio
     // type is already answered as a Quest 2 through OVRPlugin). Gated to that
     // one target, because a game that merely probes for it may branch on it.
     { "XR_META_headset_id",                   1, KLXR_GATE_META_HEADSET_ID },
+    // Blend factors chained onto a layer. Unreal's scene alpha is 0 where the
+    // picture is, and its OpenXR plugin says so with these factors, but only
+    // where the extension is offered (xr.OpenXRInvertAlpha). Read in
+    // klxr_room_blend_frame, for the projection layer. No entry points.
+    { "XR_FB_composition_layer_alpha_blend",  3, KLXR_GATE_ROOM_BLEND },
     // XR_FB_space_warp — HITMAN 3 VR: Reloaded (x8012387035448196, IOI's Glacier
     // engine as "Anubis", OpenXR + Vulkan) REQUIRES it at xrCreateInstance,
     // whether or not it was enumerated. Refused, it does not stop: it goes on
@@ -1209,6 +1225,8 @@ static int klxr_ext_gate_open(int gate) {
         const char *t = kl_driver_target_name();
         return kl_env_on("KL_XR_HITMAN3_EXTS", t && !strcmp(t, "x8012387035448196"));
     }
+    case KLXR_GATE_ROOM_BLEND:
+        return klxr_room_blend_on();
     case KLXR_GATE_META_HEADSET_ID: {
         extern const char *kl_driver_target_name(void);
         const char *t = kl_driver_target_name();
@@ -1549,7 +1567,10 @@ static XrResult klxr_GetViewConfigurationProperties(void *instance, XrSystemId s
 // ALPHA_BLEND are the passthrough modes, and offering one has the guest leave
 // its background transparent for a blend that never happens — a correct RGB
 // frame that composites as fully transparent, with no error surface.
-enum { KLXR_BLEND_OPAQUE = 1 };
+// The exception is klxr_room_blend_on: there xrEndFrame hands the frame's mode
+// to the compositor, which can show the room (klxr_room_blend_frame). OPAQUE
+// stays first, the runtime's preference, so nothing starts in the other.
+enum { KLXR_BLEND_OPAQUE = 1, KLXR_BLEND_ALPHA = 3 };
 static XrResult klxr_EnumerateEnvironmentBlendModes(void *instance, XrSystemId system_id,
                                                     int32_t view_config_type,
                                                     uint32_t capacity, uint32_t *count_out,
@@ -1558,10 +1579,11 @@ static XrResult klxr_EnumerateEnvironmentBlendModes(void *instance, XrSystemId s
     if (system_id != KLXR_SYSTEM_ID) KLXR_RET(KLXR_ERROR_SYSTEM_INVALID);
     if (view_config_type != KLXR_VIEW_CONFIG_PRIMARY_STEREO)
         KLXR_RET(KLXR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED);
-    XrResult r = klxr_two_call(capacity, count_out, 1);
+    XrResult r = klxr_two_call(capacity, count_out, klxr_room_blend_on() ? 2 : 1);
     if (r != KLXR_SUCCESS || capacity == 0) return r;
     if (!modes) KLXR_RET(KLXR_ERROR_VALIDATION_FAILURE);
     modes[0] = KLXR_BLEND_OPAQUE;
+    if (klxr_room_blend_on()) modes[1] = KLXR_BLEND_ALPHA;
     return KLXR_SUCCESS;
 }
 
@@ -4956,9 +4978,10 @@ static XrResult klxr_SuggestInteractionProfileBindings(
             // be picked up (on device, 2026-10-23, both hands "not recognised").
             // ...and Action Hero (x4688290, Steam Android build, UE 5.4.4):
             // both oculustouch_*_grip_click bindings came out "not recognised".
+            // ...and Puzzling Places (x3530820), the same engine and the same two.
             if (kind == KLXR_SRC_NONE && strcmp(suffix, "/input/squeeze") == 0 &&
                 (klxr_moss_from_steam() || klxr_target_is("x9269393463181825") ||
-                 klxr_target_is("x4688290"))) {
+                 klxr_target_is("x4688290") || klxr_target_is("x3530820"))) {
                 kind = KLXR_SRC_BUTTON;
                 bit  = hand ? KL_OVRP_RAW_RHAND_TRIGGER : KL_OVRP_RAW_LHAND_TRIGGER;
             }
@@ -8068,6 +8091,44 @@ static XrResult klxr_EndFrame(void *session, const XrFrameEndInfo *info) {
     kl_glfb_frame_leave();
     return r;
 }
+// The frame's environment blend mode, handed to the compositor's passthrough
+// (kl_ovrp_openxr_room). What the picture's alpha means is the first projection
+// layer's to say: without BLEND_TEXTURE_SOURCE_ALPHA it says nothing (Puzzling
+// Places, flags 0x4) and an opaque picture would hide the room it asked for, so
+// its black is the room (KL_EYE_ALPHA_BLACK); with it, 1 is the picture, unless the layer chains
+// XrCompositionLayerAlphaBlendFB with a source factor of ONE_MINUS_SRC_ALPHA,
+// which is 0 for the picture.
+typedef struct { int32_t type; const void *next;
+                 int32_t srcFactorColor, dstFactorColor, srcFactorAlpha, dstFactorAlpha;
+               } XrCompositionLayerAlphaBlendFB;
+static void klxr_room_blend_frame(const XrFrameEndInfo *info) {
+    if (!klxr_room_blend_on()) return;
+    const XrCompositionLayerProjection *proj = NULL;
+    for (uint32_t i = 0; info->layers && i < info->layerCount && !proj; i++)
+        if (info->layers[i] && info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_PROJECTION)
+            proj = (const XrCompositionLayerProjection *)info->layers[i];
+    int src = 0, dst = 0;
+    unsigned flags = proj ? (unsigned)proj->layerFlags : 0;
+    for (const XrCompositionLayerBaseHeader *c = proj ? proj->next : NULL; c; c = c->next)
+        if (c->type == 1000041001 /* XR_TYPE_COMPOSITION_LAYER_ALPHA_BLEND_FB */) {
+            src = ((const XrCompositionLayerAlphaBlendFB *)c)->srcFactorColor;
+            dst = ((const XrCompositionLayerAlphaBlendFB *)c)->dstFactorColor;
+        }
+    int room  = info->environmentBlendMode == KLXR_BLEND_ALPHA;
+    int alpha = !(flags & 2u) ? 4 /* KL_EYE_ALPHA_BLACK */ : src == 4 /* ONE_MINUS_SRC_ALPHA */ ? 2 : 1;
+    static int was = -1;
+    int now = info->environmentBlendMode << 24 | (int)(flags & 0xff) << 16 | (src & 0xff) << 8 | (dst & 0xff);
+    if (now != was) {
+        was = now;
+        fprintf(stderr, "  [xr] room blend: environment blend mode %d, projection layer %s, flags %#x, "
+                        "blend factors %d/%d — the room %s, eye alpha %s\n",
+                info->environmentBlendMode, proj ? "present" : "absent", flags, src, dst,
+                room ? "shows" : "is hidden",
+                !room ? "ignored" : alpha == 4 ? "not described: black is the room" : alpha == 2 ? "inverse" : "coverage");
+    }
+    kl_ovrp_openxr_room(room, alpha);
+}
+
 static XrResult klxr_EndFrame_inner(void *session, const XrFrameEndInfo *info) {
     // The stall watch's heartbeat (runtime/diag/kl_stall.c; KL_STALL_MS).
     { extern void kl_stall_frame(void); kl_stall_frame(); }
@@ -8085,6 +8146,7 @@ static XrResult klxr_EndFrame_inner(void *session, const XrFrameEndInfo *info) {
     // A passthrough layer filed through OVRPlugin counts on this frame boundary
     // too (Meta's OpenXR backend; see kl_ovrp_openxr_frame_end).
     kl_ovrp_openxr_frame_end();
+    klxr_room_blend_frame(info);
 
     // Back-pressure for a GLES guest that out-runs the GPU. xrWaitFrame paces by
     // the clock, and ANGLE queues a frame's commands without waiting for them,
