@@ -786,10 +786,14 @@ static const char *klgl_identity(int renderer) {
     // context, probes libvulkan.so (vkCreateInstance + vkEnumeratePhysicalDevices
     // succeed), and still puts up "This device does not support Vulkan but the
     // app was not packaged with ES 3.1 support" — the same DeviceProfile gate.
+    // Puzzling Places (x3530820, Steam Android build 2.18) is the same engine
+    // version, 5.4.4 per its manifest, cooked for VULKAN_ES3_1_ANDROID alone and
+    // with no DeviceProfiles.ini of its own, so the engine's own gate decides.
     if (kl_driver_target_is_moss() || (t && (strcmp(t, "x2897337400373711") == 0 ||
               strcmp(t, "x5190288877703616") == 0 ||
               strcmp(t, "x8826022237415280") == 0 ||
-              strcmp(t, "x4688290") == 0)))
+              strcmp(t, "x4688290") == 0 ||
+              strcmp(t, "x3530820") == 0)))
         return renderer ? "Adreno (TM) 650" : "Qualcomm";
     // Vampire: The Masquerade - Justice asks the same string which headset it
     // is on: UJukeboxBlueprintLibrary::ResolveHMD sets Quest 1, 2 or 3 from

@@ -324,6 +324,7 @@ final class KleptonRendering: ObservableObject {
             || t == "x6521909757843713"     // LEGO Bricktales: its AR mode (2026-10-17)
             || t == "x2718606324833775"     // Angry Birds VR: its mixed reality mode (2026-10-18)
             || t == "x24151641901194680"    // Spatial Zombies: mixed reality only (2026-10-28)
+            || t == "x3530820"              // Puzzling Places: its passthrough mode (KL_XR_ROOM_BLEND)
             || klEnvOn("KL_OVRP_PASSTHROUGH", default: false)
     }()
     @Published var maxRate: Int {
