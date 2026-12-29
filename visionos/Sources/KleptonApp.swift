@@ -936,9 +936,11 @@ struct BootView: View {
     // it sits with the game's own settings rather than under Advanced.
     // Realms of Flow (x6062798767111272) tests the microphone in its tutorial
     // and asks for RECORD_AUDIO in its manifest; with the switch hidden that
-    // step could not pass ("openStream(INPUT) -> UNAVAILABLE"). Still off until
+    // step could not pass ("openStream(INPUT) -> UNAVAILABLE").
+    // Escape Simulator (x1435790) has the same Photon Voice in its rooms as
+    // Walkabout ("AudioInAEC.Start -> false" every two seconds). Still off until
     // a person turns it on.
-    private var micUpFront: Bool { ["walkabout", "x6062798767111272"].contains(klTargetName()) }
+    private var micUpFront: Bool { ["walkabout", "x6062798767111272", "x1435790"].contains(klTargetName()) }
 
     var body: some View {
         Group {

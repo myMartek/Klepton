@@ -31,9 +31,75 @@
 // is an id of this runtime's making, not the player's Steam account: nothing
 // here could prove that one to anybody.
 #define KLS_STEAM_ID_FIXED  0x0110000100000001ull
+
+// ---- the player's own Steam login, lent by the Mac ----
+// Escape Simulator's multiplayer (Photon) signs in with an auth session ticket:
+// without one the name server answers 32755 and the game shows "customAuthFailed".
+// Only a Steam client can issue a ticket, so nothing is made up here:
+// tools/steam_ticket_relay.c asks the one on the player's Mac and copies what it
+// issued into klepton-steam-ticket.txt:
+//   app 1435790
+//   steam_id 7656...
+//   name <the account's persona name>
+//   issued <unix time>
+//   ticket <hex, empty once the helper has ended>
+//   end
+// No file, no ticket: the answer is then what it always was. The ticket is a
+// credential and is never logged.
+enum { KLS_TICKET_MAX = 4096, KLS_TICKET_AGE_S = 600 };
+typedef struct { uint64_t id; char name[128]; long long issued; uint32_t len; uint8_t data[KLS_TICKET_MAX]; } kls_ticket;
+
+static uint32_t kls_ticket_app(void) {
+    const char *t = kl_driver_target_name();
+    return t && strcmp(t, "x1435790") == 0 ? 1435790u : 0u;
+}
+
+static int kls_hex(int c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+// 1 if there is a complete file for this game's app; its ticket may be empty.
+static int kls_ticket_load(kls_ticket *out) {
+    memset(out, 0, sizeof *out);
+    const char *root = kl_jni_files_dir();
+    char path[PATH_MAX];
+    if (!kls_ticket_app() || !root || !root[0] ||
+        snprintf(path, sizeof path, "%s/klepton-steam-ticket.txt", root) >= (int)sizeof path) return 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[2 * KLS_TICKET_MAX + 16];
+    unsigned long app = 0;
+    int complete = 0, bad = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, "app ", 4) == 0) app = strtoul(line + 4, NULL, 10);
+        else if (strncmp(line, "steam_id ", 9) == 0) out->id = strtoull(line + 9, NULL, 10);
+        else if (strncmp(line, "name ", 5) == 0) snprintf(out->name, sizeof out->name, "%.*s", (int)strcspn(line + 5, "\r\n"), line + 5);
+        else if (strncmp(line, "issued ", 7) == 0) out->issued = strtoll(line + 7, NULL, 10);
+        else if (strncmp(line, "ticket ", 7) == 0) {
+            const char *p = line + 7;
+            while (*p && *p != '\n' && out->len < KLS_TICKET_MAX) {
+                int hi = kls_hex(p[0]), lo = hi < 0 ? -1 : kls_hex(p[1]);
+                if (lo < 0) { bad = 1; break; }
+                out->data[out->len++] = (uint8_t)(hi << 4 | lo);
+                p += 2;
+            }
+        } else if (strcmp(line, "end\n") == 0) complete = 1;
+    }
+    fclose(f);
+    memset(line, 0, sizeof line);
+    return complete && !bad && app == kls_ticket_app() &&
+           (out->id >> 32) == 0x01100001u && (uint32_t)out->id != 0;
+}
+
 static uint64_t kls_steam_id(void) {
     static uint64_t id;
     if (!id) {
+        // A ticket is good only together with the account it was issued to.
+        kls_ticket t;
+        if (kls_ticket_load(&t)) {
+            STEAM_LOG("user is the Steam account signed in on the Mac (klepton-steam-ticket.txt)\n");
+            return id = t.id;
+        }
         const char *e = kl_env_str("KL_STEAM_ID", NULL);
         uint64_t v = e && *e ? strtoull(e, NULL, 10) : 0;
         // Only an individual account in the public universe, with an account number.
@@ -196,7 +262,111 @@ static const char *kls_language(void *s) {
 }
 
 static uint64_t kls_User_GetSteamID(void *s) { (void)s; return KLS_STEAM_ID; }
-static const char *kls_Friends_GetPersonaName(void *s) { (void)s; return kl_env_str("KL_STEAM_NAME", "Player"); }
+// HAuthTicket GetAuthSessionTicket(void *, int, uint32 *, const SteamNetworkingIdentity *):
+// 0 is k_HAuthTicketInvalid. Read again at every call, the Mac renews the file.
+static uint64_t kls_User_GetAuthSessionTicket(void *s, void *buf, int32_t cap, uint32_t *len, const void *to) {
+    (void)s; (void)to;
+    static uint32_t handle;
+    if (len) *len = 0;
+    if (!kls_ticket_app()) return 0;
+    kls_ticket t;
+    const char *why = NULL;
+    long long age = 0;
+    if (!kls_ticket_load(&t)) why = "no klepton-steam-ticket.txt";
+    else if (!t.len) why = "the helper on the Mac has ended";
+    else if (t.id != KLS_STEAM_ID) why = "it came after the game had asked who is playing; restart the game";
+    else if ((age = (long long)time(NULL) - t.issued) > KLS_TICKET_AGE_S) why = "it is too old";
+    else if (!buf || cap < (int32_t)t.len) why = "the game's buffer is too small";
+    if (why) {
+        STEAM_LOG("GetAuthSessionTicket -> none: %s (tools/steam_ticket_relay.sh)\n", why);
+        memset(&t, 0, sizeof t);
+        return 0;
+    }
+    memcpy(buf, t.data, t.len);
+    if (len) *len = t.len;
+    STEAM_LOG("GetAuthSessionTicket -> %u bytes issued by Steam on the Mac %lld s ago\n", t.len, age);
+    memset(&t, 0, sizeof t);
+    return __atomic_add_fetch(&handle, 1, __ATOMIC_RELAXED);
+}
+// The name chosen for this player, else the one of the Steam account the Mac lent.
+// The answer is kept: the game holds the pointer.
+static const char *kls_persona_name(void) {
+    static char name[128];
+    static time_t tried;
+    const char *e = kl_env_str("KL_STEAM_NAME", NULL);
+    if (e && *e) return e;
+    time_t now = time(NULL);
+    if (!name[0] && kls_ticket_app() && now != tried) {
+        tried = now;
+        kls_ticket t;
+        if (kls_ticket_load(&t) && t.name[0]) {
+            memcpy(name, t.name, sizeof name);
+            STEAM_LOG("player name comes from the Steam account\n");
+        }
+        memset(&t, 0, sizeof t);
+    }
+    return name[0] ? name : "Player";
+}
+static const char *kls_Friends_GetPersonaName(void *s) { (void)s; return kls_persona_name(); }
+// Of anybody else nothing is known here, and the answer stays what it was. Only
+// for the game that shows the player this way ("UNKNOWN" in its room).
+static const char *kls_Friends_GetFriendPersonaName(void *s, uint64_t id) {
+    (void)s;
+    return kls_ticket_app() && id == KLS_STEAM_ID ? kls_persona_name() : NULL;
+}
+
+// The player's own profile picture, copied by the same helper: "KLAV", width,
+// height, RGBA rows. One image, so one handle; 0 is Steam's "has none".
+enum { KLS_AVATAR = 1, KLS_AVATAR_MAX = 512 };
+static uint8_t *g_avatar;
+static uint32_t g_avatar_w, g_avatar_h;
+static pthread_mutex_t g_avatar_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int kls_avatar_load(void) {
+    const char *root = kl_jni_files_dir();
+    char path[PATH_MAX];
+    if (!kls_ticket_app() || !root || !root[0] ||
+        snprintf(path, sizeof path, "%s/klepton-steam-avatar.bin", root) >= (int)sizeof path) return 0;
+    pthread_mutex_lock(&g_avatar_lock);
+    FILE *f = g_avatar ? NULL : fopen(path, "rb");
+    if (f) {
+        char magic[4];
+        uint32_t size[2];
+        if (fread(magic, 4, 1, f) == 1 && memcmp(magic, "KLAV", 4) == 0 && fread(size, sizeof size, 1, f) == 1 &&
+            size[0] && size[1] && size[0] <= KLS_AVATAR_MAX && size[1] <= KLS_AVATAR_MAX) {
+            size_t n = (size_t)size[0] * size[1] * 4;
+            uint8_t *px = malloc(n);
+            if (px && fread(px, 1, n, f) == n) {
+                g_avatar_w = size[0]; g_avatar_h = size[1];
+                g_avatar = px;
+                STEAM_LOG("profile picture %ux%u from the Steam account\n", size[0], size[1]);
+            } else free(px);
+        }
+        fclose(f);
+    }
+    int have = g_avatar != NULL;
+    pthread_mutex_unlock(&g_avatar_lock);
+    return have;
+}
+static uint64_t kls_Friends_GetLargeFriendAvatar(void *s, uint64_t id) {
+    (void)s;
+    return id == KLS_STEAM_ID && kls_avatar_load() ? KLS_AVATAR : 0;
+}
+static uint64_t kls_Utils_GetImageSize(void *s, int32_t image, uint32_t *w, uint32_t *h) {
+    (void)s;
+    if (image != KLS_AVATAR || !kls_avatar_load()) return 0;
+    if (w) *w = g_avatar_w;
+    if (h) *h = g_avatar_h;
+    return 1;
+}
+static uint64_t kls_Utils_GetImageRGBA(void *s, int32_t image, uint8_t *out, int32_t cap) {
+    (void)s;
+    if (image != KLS_AVATAR || !out || !kls_avatar_load()) return 0;
+    size_t n = (size_t)g_avatar_w * g_avatar_h * 4;
+    if (cap < 0 || (size_t)cap < n) return 0;
+    memcpy(out, g_avatar, n);
+    return 1;
+}
 
 // ISteamApps — the ownership half. The game itself was delivered by Steam to the
 // account that owns it; add-ons are what the list says.
@@ -259,8 +429,14 @@ static const struct { const char *name; void *fn; } g_impl[] = {
     {"SteamAPI_ISteamUtils_GetSteamUILanguage", (void *)kls_language},
     {"SteamAPI_ISteamUser_GetSteamID",        (void *)kls_User_GetSteamID},
     {"SteamAPI_ISteamUser_GetHSteamUser",     (void *)kls_one},
+    {"SteamAPI_ISteamUser_GetAuthSessionTicket", (void *)kls_User_GetAuthSessionTicket},
+    {"SteamAPI_ISteamUser_CancelAuthTicket",  (void *)kls_void},
     {"SteamAPI_ISteamUser_BLoggedOn",         (void *)kls_true},
     {"SteamAPI_ISteamFriends_GetPersonaName", (void *)kls_Friends_GetPersonaName},
+    {"SteamAPI_ISteamFriends_GetFriendPersonaName", (void *)kls_Friends_GetFriendPersonaName},
+    {"SteamAPI_ISteamFriends_GetLargeFriendAvatar", (void *)kls_Friends_GetLargeFriendAvatar},
+    {"SteamAPI_ISteamUtils_GetImageSize",     (void *)kls_Utils_GetImageSize},
+    {"SteamAPI_ISteamUtils_GetImageRGBA",     (void *)kls_Utils_GetImageRGBA},
     {"SteamAPI_ISteamApps_BIsSubscribed",     (void *)kls_true},
     {"SteamAPI_ISteamApps_BIsSubscribedApp",  (void *)kls_Apps_BIsSubscribedApp},
     {"SteamAPI_ISteamApps_BIsDlcInstalled",   (void *)kls_Apps_BIsSubscribedApp},
