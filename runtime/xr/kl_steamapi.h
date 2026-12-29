@@ -15,6 +15,8 @@
 // What is answered, and on whose word. The same line as kl_ovrplat.h:
 //   - Steam is "there", for one offline user. No friends, no servers, no cloud,
 //     no auth tickets — an asynchronous request gets the invalid call handle.
+//     One exception, for the game that needs it (Escape Simulator): a ticket the
+//     Steam client on the player's Mac issued (tools/steam_ticket_relay.sh).
 //   - Ownership of add-ons (ISteamApps::BIsDlcInstalled & co.) is answered from
 //     klepton-entitlements.txt and from nothing else: the list the Mac app wrote
 //     from what Steam itself confirmed for the user's account. No file, no DLC.

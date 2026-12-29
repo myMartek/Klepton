@@ -1431,8 +1431,8 @@ struct KLControlsPage: View {
 }
 
 struct KLGamePage: View {
-    /// Walkabout and Realms of Flow use the microphone in play (BootView.micUpFront).
-    private var micUpFront: Bool { ["walkabout", "x6062798767111272"].contains(klTargetName()) }
+    /// Walkabout, Realms of Flow and Escape Simulator use the microphone in play (BootView.micUpFront).
+    private var micUpFront: Bool { ["walkabout", "x6062798767111272", "x1435790"].contains(klTargetName()) }
     var body: some View {
         if klIsLauncher() { LauncherPanel() }
         if klIsAlyx() {

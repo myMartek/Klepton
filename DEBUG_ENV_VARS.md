@@ -223,7 +223,12 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   …). Add-on ownership comes from `klepton-entitlements.txt` only (`app_id` and
   one `sku <Steam app id>` per add-on); every function without an answer of its
   own names itself once (`[steam] …: not implemented — answering 0`) and the
-  end-of-run report lists them.
+  end-of-run report lists them. Escape Simulator (`x1435790`) signs in to its
+  multiplayer with a Steam ticket: `tools/steam_ticket_relay.sh <device>
+  <bundle id>`, started before the game and left running, passes them on from
+  the Steam client on the Mac (`klepton-steam-ticket.txt`). The id is then that
+  account's instead of `KL_STEAM_ID`, and so are the name (unless
+  `KL_STEAM_NAME` is set) and the profile picture (`klepton-steam-avatar.bin`).
 - `KL_OVRP_UNANSWERED=unsupported|abort` — what an OVRPlugin entry point with no
   answer in `kl_ovrp.c` does when the guest calls it: end the run with its name
   (`abort`, the default) or say `UNSUPPORTED` and go on, named once in the log
