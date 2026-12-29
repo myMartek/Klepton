@@ -169,7 +169,7 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   (`x1642239225880682`), Synth Riders (`x2436558143118760`), LES MILLS BODYCOMBAT
   (`x4015163475201433`), DreamSpace (`x9449316705178989`), Cubism
   (`x2264524423619421`), Spatial Zombies (`x24151641901194680`) and Spatial Ops
-  (`x5503065683135424`), 0 for
+  (`x5503065683135424`) and RC Pilot Trainer (`x8142055429181651`), 0 for
   everyone else,
   who are told "unsupported" as before. A layer filed through
   `ovrp_EnqueueSubmitLayer2` (Unity) counts like one in `ovrp_EndFrame4`'s

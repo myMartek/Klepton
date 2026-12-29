@@ -9485,7 +9485,12 @@ static int klovrp_pt_on(void) {
                                                     // Spatial Ops is mixed reality only too:
                                                     // refused, its eye picture stayed black
                                                     // with the sound running (2026-12-23).
-                                                    !strcmp(t, "x5503065683135424")));
+                                                    !strcmp(t, "x5503065683135424") ||
+                                                    // RC Pilot Trainer has a mixed reality
+                                                    // mode; refused ("Insight Passthrough
+                                                    // ... Failure_Unsupported"), it showed
+                                                    // black instead of the room.
+                                                    !strcmp(t, "x8142055429181651")));
         if (on)
             fprintf(stderr, "  [ovrp] passthrough: offered to the guest — the room shows "
                             "through the eye picture while it submits a passthrough layer\n");
