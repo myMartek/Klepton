@@ -2144,6 +2144,13 @@ puts the camera on the ground with its hands underneath it.
   the pipeline. Default 1 for every Unreal guest, else 0 (seen with Pinball FX
   VR: its UE depth-fetch attachment; every such PSO failed and UE called
   ForceQuit about twenty times a run).
+- `KL_VK_INVARIANT=0|1` — (`runtime/gfx/kl_vulkan.c`) declare every vertex
+  shader's Position `Invariant`, so passes that must reach the same depth agree
+  on it to the last bit while the rest of the shaders keep Metal's fast math
+  (`KL_MVK_NO_FAST_MATH` turns it off for all of them, at a cost: Escape
+  Simulator went from about 11 to 16 ms a frame). The Vulkan counterpart of
+  `KL_GLFB_INVARIANT`. Default 1 for `x1435790` (Escape Simulator, Steam build:
+  the snow on its title screen's floor flickering in blocks), else 0.
 - `KL_VK_NO_TRANSIENT=0|1` — create `TRANSIENT_ATTACHMENT` images as ordinary
   ones, so MoltenVK never backs them with memoryless (tile-only) storage. A
   memoryless attachment does not survive MoltenVK ending one Metal pass and
