@@ -793,7 +793,8 @@ static const char *klgl_identity(int renderer) {
               strcmp(t, "x5190288877703616") == 0 ||
               strcmp(t, "x8826022237415280") == 0 ||
               strcmp(t, "x4688290") == 0 ||
-              strcmp(t, "x3530820") == 0)))
+              strcmp(t, "x3530820") == 0 ||
+              strcmp(t, "x3931148300302917") == 0)))  // its Meta build 2.19, same engine
         return renderer ? "Adreno (TM) 650" : "Qualcomm";
     // Vampire: The Masquerade - Justice asks the same string which headset it
     // is on: UJukeboxBlueprintLibrary::ResolveHMD sets Quest 1, 2 or 3 from

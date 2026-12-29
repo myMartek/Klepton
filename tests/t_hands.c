@@ -275,6 +275,125 @@ int main(void) {
             CHECK(qdiff(o.rot[b], bl.bone[b].pose.q) < 0.5f, "fallback %s", kl_hands_bone_name(b));
     }
 
+    // The generated mesh: closed, facing out, inside the format's limits, and a
+    // mirror pair. The guard behind it catches a write past the struct.
+    {
+        static struct { kl_ovr_mesh m; uint32_t guard; } L, R2;
+        L.guard = R2.guard = 0x5a5aa5a5u;
+        CHECK(kl_hands_mesh(0, &L.m) && kl_hands_mesh(1, &R2.m), "mesh made");
+        CHECK(L.guard == 0x5a5aa5a5u && R2.guard == 0x5a5aa5a5u, "mesh stays in its struct");
+        static uint8_t edge[KLO_MESH_VERTS][KLO_MESH_VERTS];
+        for (int h = 0; h < 2; h++) {
+            const kl_ovr_mesh *m = h ? &R2.m : &L.m;
+            CHECK(m->type == h && m->nv > 500 && m->nv <= KLO_MESH_VERTS && m->ni % 3 == 0 &&
+                  m->ni <= KLO_MESH_INDICES, "mesh %d: %u vertices, %u indices", h, m->nv, m->ni);
+            double vol = 0;
+            int bad = 0, open = 0, agree = 0;
+            memset(edge, 0, sizeof edge);
+            for (uint32_t i = 0; i < m->ni; i++) if (m->idx[i] < 0 || (uint32_t)m->idx[i] >= m->nv) bad++;
+            CHECK(!bad, "mesh %d: %d indices out of range", h, bad);
+            if (bad) continue;
+            for (uint32_t i = 0; i < m->ni; i += 3) {
+                const float *a = m->pos[m->idx[i]], *b = m->pos[m->idx[i + 1]], *c = m->pos[m->idx[i + 2]];
+                float u[3], v[3], n[3];
+                for (int k = 0; k < 3; k++) { u[k] = b[k] - a[k]; v[k] = c[k] - a[k]; }
+                n[0] = u[1] * v[2] - u[2] * v[1]; n[1] = u[2] * v[0] - u[0] * v[2]; n[2] = u[0] * v[1] - u[1] * v[0];
+                vol += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
+                const float *vn = m->nrm[m->idx[i]];
+                if (n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2] > 0) agree++;
+                for (int k = 0; k < 3; k++) edge[m->idx[i + k]][m->idx[i + (k + 1) % 3]]++;
+            }
+            for (uint32_t i = 0; i < m->nv; i++) for (uint32_t k = 0; k < m->nv; k++) if (edge[i][k] != edge[k][i]) open++;
+            CHECK(!open, "mesh %d: %d open edges", h, open);
+            CHECK(vol > 1e-4 && vol < 8e-4, "mesh %d: volume %.0f ml", h, vol * 1e6);
+            CHECK(agree > (int)(m->ni / 3) * 97 / 100, "mesh %d: %d of %u faces agree with their normal", h, agree, m->ni / 3);
+            for (uint32_t i = 0; i < m->nv; i++) {
+                float s = 0;
+                for (int k = 0; k < 4; k++) {
+                    s += m->weight[i][k];
+                    if (m->bone[i][k] < 0 || m->bone[i][k] >= KLO_BONES || !(m->weight[i][k] >= 0)) bad++;
+                }
+                if (fabsf(s - 1) > 1e-4f || !(fabsf(m->pos[i][0]) < 0.25f)) bad++;
+                for (int k = 0; k < 3; k++) if (L.m.pos[i][k] != -R2.m.pos[i][k]) bad++;
+            }
+            CHECK(!bad, "mesh %d: %d bad vertices", h, bad);
+            printf("mesh %d: %u vertices, %u triangles, %.0f ml\n", h, m->nv, m->ni / 3, vol * 1e6);
+        }
+    }
+
+    // Firm pinch: a held pinch survives short gaps and curling fingers, a real
+    // release ends it soon, and a deliberate double pinch is still two.
+    for (int firm = 0; firm < 2; firm++) {
+        world_hand w; place(&bl, &R, T, 0, &w, NULL);
+        kl_hand_xf base[KLH_JOINTS]; to_arkit(&w, &convL, base);
+        kl_hands_ctx ctx; kl_hands_init(&ctx); ctx.firm_pinch = firm;
+        kl_ovr_hand o; memset(&o, 0, sizeof o);
+        // cm between the tips, frames, other fingers curled in
+        static const struct { float cm; int n, curl; } seq[] = {
+            { 8, 10, 0 }, { 2.5f, 90, 0 }, { 5.0f, 3, 0 }, { 2.7f, 30, 0 }, { 5.4f, 6, 0 }, { 2.7f, 30, 0 },
+            { 7.5f, 3, 0 }, { 2.7f, 30, 0 }, { 3.6f, 1, 1 }, { 3.0f, 2, 0 }, { 3.6f, 60, 1 }, { 4.6f, 40, 0 },
+            { 9, 12, 0 },                                                   // let go
+            { 2.5f, 10, 0 }, { 8, 12, 0 }, { 2.5f, 10, 0 }, { 8, 20, 0 } }; // double pinch
+        int presses = 0, was = 0, held_presses = 0, let_go = -1, weak = 0;
+        for (int s = 0; s < (int)(sizeof seq / sizeof *seq); s++) for (int f = 0; f < seq[s].n; f++) {
+            kl_hand_xf j[KLH_JOINTS]; memcpy(j, base, sizeof j);
+            memcpy(j[KLH_INDEX_TIP].p, j[KLH_THUMB_TIP].p, sizeof j[0].p);
+            j[KLH_INDEX_TIP].p[1] += seq[s].cm / 100;
+            if (seq[s].curl) {
+                memcpy(j[KLH_MIDDLE_TIP].p, j[KLH_MIDDLE_KNUCKLE].p, sizeof j[0].p);
+                memcpy(j[KLH_RING_TIP].p, j[KLH_RING_KNUCKLE].p, sizeof j[0].p);
+                memcpy(j[KLH_LITTLE_TIP].p, j[KLH_LITTLE_KNUCKLE].p, sizeof j[0].p);
+            }
+            kl_hands_to_ovr(0, j, (1u << KLH_JOINTS) - 1, &ctx, &o);
+            int on = o.pinch_bits >> 1 & 1;
+            if (on && !was) presses++;
+            if (firm && on && o.pinch[1] != 1) weak++;
+            if (s == 11) held_presses = presses;
+            if (s == 12 && !on && let_go < 0) let_go = f + 1;
+            was = on;
+        }
+        printf("%s pinch: %d press(es) while held once, let go after %d frames, %d in all\n",
+               firm ? "firm" : "plain", held_presses, let_go, presses);
+        if (firm) CHECK(held_presses == 1 && let_go > 0 && let_go <= 5 && presses == 3 && !weak, "firm pinch");
+        else CHECK(held_presses > 1, "plain pinch: the flicker is reproduced");
+    }
+
+    // Steadying: 1.5 mm / 0.6 deg of tremble on a still hand shrinks to under a
+    // third, and a 0.6 m/s reach trails by less than 1.5 cm.
+    {
+        kl_hands_smooth st; memset(&st, 0, sizeof st);
+        uint32_t rnd = 12345;
+        double raw = 0, out = 0, rrot = 0, orot = 0, rray = 0, oray = 0, lag = 0;
+        float lp[3] = {0}, lo[3] = {0}, lq[4] = {0}, loq[4] = {0}, lr[4] = {0}, lor[4] = {0};
+        #define RND (rnd = rnd * 1664525u + 1013904223u, (float)(rnd >> 8) / 8388608.0f - 1.0f)
+        for (int f = 0; f < 540; f++) {
+            kl_ovr_hand o; memset(&o, 0, sizeof o);
+            kl_hand_xf ray = { { 0, 1, 0 }, { 0, 0, 0, 1 } };
+            for (int b = 0; b < KLO_BONES; b++) o.rot[b][3] = 1;
+            o.root.q[3] = 1;
+            float x = f < 360 ? 0 : (f - 360) * 0.6f / 90;
+            o.root.p[0] = x + RND * 0.0015f; o.root.p[1] = RND * 0.0015f; o.root.p[2] = RND * 0.0015f;
+            o.rot[KLO_INDEX2][2] = RND * 0.0052f;
+            ray.q[1] = RND * 0.0052f;
+            float ip[3], iq[4], ir[4];
+            memcpy(ip, o.root.p, 12); memcpy(iq, o.rot[KLO_INDEX2], 16); memcpy(ir, ray.q, 16);
+            kl_hands_steady(&st, &o, &ray, 1.0f / 90);
+            if (f > 90 && f < 360) {
+                for (int k = 0; k < 3; k++) { raw += fabsf(ip[k] - lp[k]); out += fabsf(o.root.p[k] - lo[k]); }
+                rrot += fabsf(iq[2] - lq[2]); orot += fabsf(o.rot[KLO_INDEX2][2] - loq[2]);
+                rray += fabsf(ir[1] - lr[1]); oray += fabsf(ray.q[1] - lor[1]);
+            }
+            if (f > 420 && x - o.root.p[0] > lag) lag = x - o.root.p[0];
+            memcpy(lp, ip, 12); memcpy(lo, o.root.p, 12); memcpy(lq, iq, 16); memcpy(loq, o.rot[KLO_INDEX2], 16);
+            memcpy(lr, ir, 16); memcpy(lor, ray.q, 16);
+        }
+        #undef RND
+        printf("steady: frame-to-frame tremble left: wrist %.0f%%, finger %.0f%%, ray %.0f%%; trails %.1f mm at 0.6 m/s\n",
+               100 * out / raw, 100 * orot / rrot, 100 * oray / rray, lag * 1000);
+        CHECK(out < raw / 3 && orot < rrot / 3 && oray < rray / 3, "steady: tremble left");
+        CHECK(lag < 0.015, "steady: trails %.1f mm", lag * 1000);
+    }
+
     printf("worst flat-hand bone error %.3f deg\n", g_worst);
     if (fails) { printf("t_hands: %d FAILED\n", fails); return 1; }
     printf("t_hands: ok\n");

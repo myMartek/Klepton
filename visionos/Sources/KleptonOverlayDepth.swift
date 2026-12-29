@@ -24,6 +24,19 @@ enum KleptonOverlayDepth {
         return d
     }
 
+    /// The blend of a panel the guest put UNDER its eye picture (kl_ovrp_overlay.under_eye), drawn after
+    /// the picture with kl_ov_under_f: it shows by 1 - the alpha the picture wrote, and takes that much of
+    /// the hole. Several are drawn front to back.
+    static func underScene(_ a: MTLRenderPipelineColorAttachmentDescriptor) {
+        a.isBlendingEnabled = true
+        a.rgbBlendOperation = .add
+        a.alphaBlendOperation = .add
+        a.sourceRGBBlendFactor = .oneMinusDestinationAlpha
+        a.destinationRGBBlendFactor = .one
+        a.sourceAlphaBlendFactor = .oneMinusDestinationAlpha
+        a.destinationAlphaBlendFactor = .one
+    }
+
     /// The metrics panel (KL_STATS_CARD) — over everything, as a Quest's performance overlay is. It is
     /// drawn last, after the guest's quads, and with `nearerWins` any of them nearer than its 1.2 m hid
     /// it: in Alien: Rogue Incursion's levels (submit order, every quad stamps its distance) the panel

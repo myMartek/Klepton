@@ -1034,7 +1034,12 @@ static void kl_ue4_java_create(FILE *out) {
     // resolve to one place by construction.
     const char *files = kl_jni_files_dir();
     void *jinternal = kl_jni_new_string(files);
-    void *jexternal = kl_jni_new_string(files);
+    // Same directory, in Android's spelling, for a title that derives its OBB
+    // directory from it (KL_FS_EXT_DATA_PATH in kl_libc.c).
+    extern const char *kl_fs_ext_data_path(void);
+    const char *ext_path = kl_fs_ext_data_path();
+    void *jexternal = kl_jni_new_string(ext_path ? ext_path : files);
+    if (ext_path && out) fprintf(out, "  external files path given as %s\n", ext_path);
     void *japk      = kl_jni_new_string(kl_jni_apk_path());
     // The shape of this native is the engine's, like nativeSetAndroidVersion-
     // Information's below, and the manifest's EngineVersion says which. UE 4.21
@@ -1149,13 +1154,15 @@ static void kl_ue4_java_create(FILE *out) {
         UE4_CALL(out, "nativeSetAndroidVersionInformation", ue4_fn_sssss,
                  jrel, jmake, jmodel, jbuild, jloc);
     } else if (ue4_tgt && (strcmp(ue4_tgt, "x4688290") == 0 ||
-                           strcmp(ue4_tgt, "x3530820") == 0)) {
+                           strcmp(ue4_tgt, "x3530820") == 0 ||
+                           strcmp(ue4_tgt, "x3931148300302917") == 0)) {
         // Action Hero (UE 5.4.4) declares nativeSetAndroidVersionInformation as
         // (String, int, String, String, String, String, String), with ProductName
         // as the 7th parameter; without it the callee reads stack garbage as a
         // jstring ("[jni] expected a java/lang/String, got an untagged pointer").
         // Puzzling Places (x3530820, Steam Android build 2.18, UE 5.4.4) declares the
-        // same seven, read out of its classes.dex. ProductName is the ninth C
+        // same seven, read out of its classes.dex, and so does its Meta build 2.19
+        // (x3931148300302917). ProductName is the ninth C
         // argument, so it is the one that comes off the stack.
         void *jprod = kl_jni_new_string(kl_jni_build_string("PRODUCT"));
         UE4_CALL(out, "nativeSetAndroidVersionInformation", ue4_fn_sIsssss,

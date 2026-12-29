@@ -180,6 +180,8 @@ enum {
     // (Puzzling Places): black is the room, until kl_reproject_room_sample has
     // seen that the alpha does tell the two apart.
     KL_EYE_ALPHA_BLACK    = 4,
+    // UNDERLAY for a guest whose alpha is inverse (0 = the game's picture).
+    KL_EYE_ALPHA_UNDERLAY_INVERSE = 5,
 };
 void kl_reproject_set_eye_alpha(int mode);
 // Is KL_EYE_ALPHA_BLACK in force, so that samples of the picture are wanted?

@@ -254,7 +254,7 @@ static const char kl_msl_reproject[] =
 "{\n"
 "    float4 t = tex.sample(samp, uv, slice);\n"
 "    float3 c = srgbDecode != 0u ? kl_srgb_to_linear(t.rgb) : t.rgb;\n"
-"    float a = eyeAlpha == 2u ? 1.0 - t.a : t.a;\n"
+"    float a = (eyeAlpha == 2u || eyeAlpha == 5u) ? 1.0 - t.a : t.a;\n"
 // Black is the room (4): full from code value 5 of 255 up, a short ramp below.
 "    if (eyeAlpha == 4u) a = max(c.r, max(c.g, c.b)) * (1.0 / 0.0015);\n"
 "    return float4(c, saturate(a));\n"
@@ -468,7 +468,7 @@ static const char kl_msl_reproject[] =
 // has always shown it that way). Partly transparent pixels go on as alpha.
 // What a discarded pixel keeps is the pass's clear colour, so the caller has
 // to clear to transparent while this is in force (KleptonCompositor does).
-// Not for an underlay (3): its hole has to keep alpha 0, which a discard over
+// Not for an underlay (3, 5): its hole has to keep alpha 0, which a discard over
 // an opaque clear would not.
 "    if ((in.eyeAlpha == 1u || in.eyeAlpha == 2u || in.eyeAlpha == 4u) && c.a < 0.004 && max(c.r, max(c.g, c.b)) < 0.004)\n"
 "        discard_fragment();\n"
@@ -659,12 +659,8 @@ static const char kl_msl_overlay[] =
 "    o.uv = u.uv_rect.xy + t * u.uv_rect.zw;\n"
 "    return o;\n"
 "}\n"
-"fragment float4 kl_ov_f(VOut in [[stage_in]],\n"
-"                        texture2d<float> tex [[texture(0)]],\n"
-"                        sampler samp [[sampler(0)]],\n"
-"                        constant KLOv *us [[buffer(0)]],\n"
-"                        ushort amp [[amplification_id]]) {\n"
-"    constant KLOv &u = us[amp];\n"
+"static float4 kl_ov_color(VOut in, texture2d<float> tex, sampler samp,\n"
+"                          constant KLOv &u) {\n"
 "    float4 c = tex.sample(samp, in.uv);\n"
 "    if (u.srgb_decode != 0u) {\n"
 "        float3 lo = c.rgb / 12.92;\n"
@@ -674,6 +670,24 @@ static const char kl_msl_overlay[] =
 "    if (u.opaque != 0u) c.a = 1.0;\n"
 "    c = c * u.color_scale + u.color_offset;\n"
 "    return c;\n"
+"}\n"
+"fragment float4 kl_ov_f(VOut in [[stage_in]],\n"
+"                        texture2d<float> tex [[texture(0)]],\n"
+"                        sampler samp [[sampler(0)]],\n"
+"                        constant KLOv *us [[buffer(0)]],\n"
+"                        ushort amp [[amplification_id]]) {\n"
+"    return kl_ov_color(in, tex, samp, us[amp]);\n"
+"}\n"
+// The same quad with its colour premultiplied, for a panel drawn UNDER the eye
+// picture (KleptonOverlayDepth.underScene): that blend has no room for the
+// panel's own alpha beside the picture's.
+"fragment float4 kl_ov_under_f(VOut in [[stage_in]],\n"
+"                              texture2d<float> tex [[texture(0)]],\n"
+"                              sampler samp [[sampler(0)]],\n"
+"                              constant KLOv *us [[buffer(0)]],\n"
+"                              ushort amp [[amplification_id]]) {\n"
+"    float4 c = saturate(kl_ov_color(in, tex, samp, us[amp]));\n"
+"    return float4(c.rgb * c.a, c.a);\n"
 "}\n";
 
 // The EQUIRECT overlay — a 360 panorama drawn as a skybox behind everything,

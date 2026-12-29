@@ -1944,6 +1944,43 @@ static size_t kl_fs_sdcard_obb(const char *rest) {
     return 13 + pl;
 }
 
+// KL_FS_EXT_DATA_PATH: name the guest's external files directory the way Android
+// does, "/sdcard/Android/data/<package>/files", instead of by its host path.
+// Puzzling Places (x3931148300302917, UE 5.4.4) finds its installed puzzle packs
+// by taking that path, replacing "/data" with "/obb" and "/files" with nothing,
+// and mounting every .obb in the directory that results. From the host path
+// (/var/mobile/Containers/Data/…/Documents/android-files) that names a directory
+// that does not exist, so no pack is mounted and each is offered for download
+// (2026-12-28). kl_ue4.c hands the guest this spelling; kl_guest_path resolves it
+// to the same directory as before, so saves stay where they are.
+// NULL when off. Tied to the target like its neighbours.
+const char *kl_fs_ext_data_path(void) {
+    static char path[512];
+    static int v = -1;
+    if (v < 0) {
+        extern const char *kl_driver_target_name(void);
+        const char *t = kl_driver_target_name();
+        const char *pkg = kl_jni_guest_package();
+        int on = kl_env_on("KL_FS_EXT_DATA_PATH", t && strcmp(t, "x3931148300302917") == 0);
+        if (on && (!pkg || !*pkg)) return NULL;   // not known yet: ask again next time
+        if (on)
+            snprintf(path, sizeof path, "/sdcard/Android/data/%s/files", pkg);
+        v = path[0] != '\0';
+    }
+    return v ? path : NULL;
+}
+// How much of `rest` (what follows the external-storage prefix) names that
+// directory; 0 when it does not, or when the spelling is off.
+static size_t kl_fs_ext_data(const char *rest) {
+    if (strncmp(rest, "/Android/data/", 14) != 0) return 0;
+    const char *p = kl_fs_ext_data_path();
+    if (!p) return 0;
+    p += strlen("/sdcard");
+    size_t n = strlen(p);
+    if (strncmp(rest, p, n) != 0 || (rest[n] != '/' && rest[n] != '\0')) return 0;
+    return n;
+}
+
 // KL_FS_OBB_PKG_DIR: the other direction of KL_FS_SDCARD_OBB. A file the guest
 // asks for in the directory getObbDir() answers (<files>/obb) that is NOT there
 // is looked for in <files>/Android/obb/<package> — Android's own OBB directory,
@@ -2101,6 +2138,14 @@ static const char *kl_guest_path_inner(const char *path, char *buf, size_t cap) 
                 const char *obb = kl_jni_obb_dir();
                 snprintf(buf, cap, "%s%s", obb, path + n + on);
                 kl_casefix(buf, strlen(obb));
+                return buf;
+            }
+            // The guest's own external files directory, in Android's spelling
+            // (KL_FS_EXT_DATA_PATH).
+            size_t dn = kl_fs_ext_data(path + n);
+            if (dn) {
+                snprintf(buf, cap, "%s%s", g_ext_target, path + n + dn);
+                kl_casefix(buf, strlen(g_ext_target));
                 return buf;
             }
             // A folder picked in the Files app (Bigscreen Beta's films).

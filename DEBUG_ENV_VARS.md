@@ -122,13 +122,16 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   `ovr_IAP_GetViewerPurchases` with the SKUs in `klepton-entitlements.txt`,
   as they are — the purchases the store confirmed, written on the Mac. For a
   title that unlocks its add-ons on the purchase list alone; with no file the
-  list is empty. Default on for Maestro (`x6963344583787383`) alone.
+  list is empty. Default on for Maestro (`x6963344583787383`), BODYCOMBAT
+  (`x4015163475201433`) and RC Pilot Trainer (`x8142055429181651`).
 - `KL_PLAT_OBB_ASSETS=0|1` — (`runtime/xr/kl_ovrplat.c`) report the loose
   container files in the OBB directory (`*.pak`, `*.utoc`, `*.ucas`) to
   `ovr_AssetFile_GetList` as installed asset files. They are the store's asset
   files for such a title, on disk because the store delivered them; a file
-  that is not there is not listed. Default on for `x3484270071659289` and
-  Maestro (`x6963344583787383`).
+  that is not there is not listed. Default on for `x3484270071659289`,
+  Maestro (`x6963344583787383`) and Puzzling Places' Meta build
+  (`x3931148300302917`), where the files are `*_Motif.obb` instead, one per
+  puzzle, reported at their `/sdcard/Android/obb/...` path.
 - `KL_GL_MSAA_MV=0|1` — (`runtime/gfx/kl_glfb.c`, `kl_glfb_multiview_ms`) make
   a guest's multisampled multiview attachment
   (`glFramebufferTextureMultisampleMultiviewOVR`) the real thing: both views are
@@ -167,8 +170,9 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   (`x5340130476095884`), Demeo (`x3634830803298285`), Richie's Plank Experience
   (`x1642239225880682`), Synth Riders (`x2436558143118760`), LES MILLS BODYCOMBAT
   (`x4015163475201433`), DreamSpace (`x9449316705178989`), Cubism
-  (`x2264524423619421`), Spatial Zombies (`x24151641901194680`) and Spatial Ops
-  (`x5503065683135424`), 0 for
+  (`x2264524423619421`), Spatial Zombies (`x24151641901194680`), Spatial Ops
+  (`x5503065683135424`), RC Pilot Trainer (`x8142055429181651`) and Puzzling
+  Places' Meta build (`x3931148300302917`), 0 for
   everyone else,
   who are told "unsupported" as before. A layer filed through
   `ovrp_EnqueueSubmitLayer2` (Unity) counts like one in `ovrp_EndFrame4`'s
@@ -1059,6 +1063,12 @@ The guest's own memory management, and the three seams that used to disable it.
   loose content bundles are staged, if it exists there. Marvel's Iron Man VR
   looks for `AssetManifest.Android.asset` beside its main OBB. Default 1 for
   `x5017327094985781` (Marvel's Iron Man VR), else 0.
+- `KL_FS_EXT_DATA_PATH=0|1` — (`runtime/libc/kl_libc.c`, `runtime/guest/kl_ue4.c`)
+  hand an Unreal guest its external files directory as
+  `/sdcard/Android/data/<package>/files` and resolve that spelling to the same
+  directory as the host path. Puzzling Places derives the directory of its
+  installed puzzle packs from it (`/data` → `/obb`, `/files` → nothing) and
+  mounted none from the host path. Default 1 for `x3931148300302917`, else 0.
 - `KL_OVRP_GL_ARRAY=0|1` on the legacy path — (`runtime/xr/kl_ovrp.c`,
   `klovrp_setup_eye_array`) also on for Arizona Sunshine (`x2190353671014400`):
   Unity's old Oculus VRDevice is told multiview and texture arrays are
@@ -2134,6 +2144,13 @@ puts the camera on the ground with its hands underneath it.
   the pipeline. Default 1 for every Unreal guest, else 0 (seen with Pinball FX
   VR: its UE depth-fetch attachment; every such PSO failed and UE called
   ForceQuit about twenty times a run).
+- `KL_VK_INVARIANT=0|1` — (`runtime/gfx/kl_vulkan.c`) declare every vertex
+  shader's Position `Invariant`, so passes that must reach the same depth agree
+  on it to the last bit while the rest of the shaders keep Metal's fast math
+  (`KL_MVK_NO_FAST_MATH` turns it off for all of them, at a cost: Escape
+  Simulator went from about 11 to 16 ms a frame). The Vulkan counterpart of
+  `KL_GLFB_INVARIANT`. Default 1 for `x1435790` (Escape Simulator, Steam build:
+  the snow on its title screen's floor flickering in blocks), else 0.
 - `KL_VK_NO_TRANSIENT=0|1` — create `TRANSIENT_ATTACHMENT` images as ordinary
   ones, so MoltenVK never backs them with memoryless (tile-only) storage. A
   memoryless attachment does not survive MoltenVK ending one Metal pass and
@@ -4245,6 +4262,10 @@ except its own control vars (next section).
   is opaque so passthrough shows through nowhere it matters, and seeing the
   room makes scale and IPD easier to judge. The scene manifest declares
   `UIImmersionStyleMixed` to match; keep the two in step.
+- `KL_OVRP_LAYER_UNDER_EYE=0|1` — a quad the guest lists before its eye layer is
+  drawn under the eye picture, through the hole left in its (inverse) alpha, instead
+  of over it. Default on for `x3931148300302917` (Puzzling Places, Meta build: its
+  title menu covered the pointer), off elsewhere.
 - `KL_OVERLAY_SUBMIT_ORDER=0|1` — composite the guest's quad layers in the
   order it submitted them (no depth test between them, depth still written),
   as a Quest's compositor does. Without it a quad's whole rectangle, transparent
@@ -5114,14 +5135,26 @@ hand scale, confidence), `ovrp_GetSkeleton` (a generic bind pose of our own),
 `ovrp_GetSkeleton2/3` (the two OVR hand types, 70/84 bone slots),
 `ovrp_GetHandTrackingEnabled`, `ovrp_GetControllerIsInHand`; hands are the
 connected and active controller (0x60) while no Sense controller is tracked.
-`ovrp_GetMesh` and `GetHandState3` stay refused. `tests/t_hands.c` (`make hands`) checks the
+`ovrp_GetMesh` (unless `KL_OVRP_HAND_MESH`) and `GetHandState3` stay refused. `tests/t_hands.c` (`make hands`) checks the
 conversion on synthetic hands.
 
 - `KL_OVRP_HANDS=0|1` — hand tracking for this guest. Default on for Elixir
   (`x3793077684043441`), Angry Birds VR: Isle of Pigs (`x2718606324833775`),
-  Space Atlas VR (`x8016534201745429`) and Cubism (`x2264524423619421`), off
-  everywhere else. A tracked Sense controller comes first: while one is
-  there it is the input, without one the hands take over.
+  Space Atlas VR (`x8016534201745429`), Cubism (`x2264524423619421`) and the Meta
+  build of Puzzling Places (`x3931148300302917`), off everywhere else. A tracked
+  Sense controller comes first: while one is there it is the input, without one
+  the hands take over.
+- `KL_OVRP_HANDS_FIRM_PINCH=0|1` — a pinch lets go only on a clear, lasting opening
+  of the fingers, is not ended by the other fingers curling in, and reads as strength
+  1 while on. Default on for `x3931148300302917` (a flicker was its double pinch, the
+  slingshot), off elsewhere.
+- `KL_OVRP_HANDS_STEADY=0|1` — wrist, finger bones and pointer ray go through a
+  One Euro filter (`kl_hands_steady`): still when the hand is still, prompt when it
+  moves; the pinch is not filtered. Default on for `x3931148300302917`, off elsewhere.
+- `KL_OVRP_HAND_MESH=0|1` — `ovrp_GetMesh` answers with a hand mesh generated
+  round the runtime's own skeleton (`kl_hands_mesh`). Default on for the Meta build
+  of Puzzling Places (`x3931148300302917`), which has no hand bones, and so no
+  pinch-and-pull, without one; refused elsewhere.
 - `KL_OVRP_HANDS_ONLY=0|1` — hands are the input even with Sense controllers
   paired; a controller in a hand is that hand not seen. Default on for Elixir.
 - `KL_OVRP_HANDS_AXIS=+x|-x|+y|-y|+z|-z` — which axis of ARKit's joint frame
@@ -5138,16 +5171,21 @@ conversion on synthetic hands.
   elsewhere.
 - `KL_OVRP_HANDS_CURL=<gain>` — every finger bend times this (default 1). 1.3
   made claws of a relaxed hand in Angry Birds; the fist assist replaced it.
-- `KL_HAND_SMOOTH=0` — no One Euro filter on the wrist in Surreal's hands mode
-  (the only place it runs; `KleptonPoseSmoother`, see `docs/SURREAL.md`).
-- `KL_HAND_SMOOTH_MIN=<Hz>` — its cutoff for a still hand, position and rotation
-  (default 1). `KL_HAND_SMOOTH_BETA=<Hz per m/s>` — how fast the position cutoff
-  rises with speed (default 8).
+- `KL_HAND_SMOOTH=0` — no One Euro filter on tracked hands. It runs on the wrist
+  in Surreal's hands mode (`KleptonPoseSmoother`, see `docs/SURREAL.md`), and on
+  the wrist and every finger joint for Cubism (`x2264524423619421`), where a
+  finger that opens follows ARKit's directly, so a piece is let go at once.
+- `KL_HAND_SMOOTH_MIN=<Hz>` — the wrist's cutoff for a still hand, position and
+  rotation (default 1, Cubism 1.5). `KL_HAND_SMOOTH_BETA=<Hz per m/s>` — how fast
+  the position cutoff rises with speed (default 8, Cubism 15).
 - Pinch (no switch): 1 at 3 cm thumb-to-fingertip, 0 at 5.5 cm (ARKit's tips
   sit inside the pads); on from 0.8, off below 0.3 for three frames; a fist (two
   of middle/ring/little tips within 4.5 cm of their knuckle) reports no pinch.
   A wrist that jumps more than 12 cm in one frame is held for up to 8 frames
   (hands covering each other); the pointer ray is smoothed by speed.
+- Cubism's rule for letting go of a piece with a hand is the guest patch
+  `cubism-release` (`KL_GUEST_PATCH_OFF=cubism-release` at the build leaves it as
+  shipped).
 - `KL_OVRP_HANDS_HOLD_MS=<ms>` — a hand ARKit loses for this long stays where
   it was, tracked (default 250).
 - `KL_OVRP_FAKE_HANDS=1` — Mac host runs: made-up hands in front of the head,

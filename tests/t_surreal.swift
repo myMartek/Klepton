@@ -322,6 +322,9 @@ struct SurrealTests {
         _ = f.filter(position: [0, 1, 0], orientation: simd_quatf(angle: 0, axis: [0, 1, 0]), at: 10)
         expect(f.filter(position: [0.5, 1, 0], orientation: simd_quatf(angle: 0, axis: [0, 1, 0]), at: 10.5).0.x == 0.5,
                "After a gap the filter restarts at the sample")
+        expect(KleptonPoseSmoother.opening(raw: 0.031, smoothed: 0.030) == 0, "Noise leaves a finger smoothed")
+        expect(KleptonPoseSmoother.opening(raw: 0.030, smoothed: 0.040) == 0, "A closing finger stays smoothed")
+        expect(KleptonPoseSmoother.opening(raw: 0.040, smoothed: 0.030) == 1, "An opening finger follows the raw one")
     }
 
 

@@ -1955,7 +1955,8 @@ static klj_val klj_call_common(void *env, void *self, void *mid, char want,
             // caller handed in, never null. For this title only.
             const char *t = kl_driver_target_name();
             const char *ret = strchr(w->sig, ')');
-            if (i == 0 && t && strcmp(t, "x3530820") == 0 &&
+            if (i == 0 && t && (strcmp(t, "x3530820") == 0 ||
+                                strcmp(t, "x3931148300302917") == 0 /* its Meta build */) &&
                 ret && strcmp(ret, ")Ljava/lang/String;") == 0) {
                 if (strcmp(w->sig, "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;") == 0) {
                     klj_val argv[KLJ_MAX_ARGS];

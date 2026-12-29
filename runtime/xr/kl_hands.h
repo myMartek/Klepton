@@ -80,6 +80,25 @@ typedef struct {
 // Meta's numbers), the right hand the mirror of the left.
 void kl_hands_bind(int hand, kl_ovr_skel *out);
 
+// The hand's skinned mesh in the bind pose, laid out as ovrp_GetMesh's ovrpMesh
+// (0x31cec bytes). Generated here round kl_hands_bind's skeleton (not Meta's
+// mesh): one closed surface, triangles counter-clockwise from outside in the
+// plugin's right-handed space, up to four bones a vertex.
+enum { KLO_MESH_VERTS = 3000, KLO_MESH_INDICES = 18000 };
+typedef struct {
+    int32_t type;                               // the hand: 0 left, 1 right
+    uint32_t nv, ni;
+    float pos[KLO_MESH_VERTS][3];
+    int16_t idx[KLO_MESH_INDICES];
+    float nrm[KLO_MESH_VERTS][3];
+    float uv[KLO_MESH_VERTS][2];
+    int16_t bone[KLO_MESH_VERTS][4];
+    float weight[KLO_MESH_VERTS][4];
+} kl_ovr_mesh;
+_Static_assert(sizeof(kl_ovr_mesh) == 0x31cec, "ovrpMesh layout");
+// 1 on success; 0 (and *out zeroed) if it could not be made.
+int kl_hands_mesh(int hand, kl_ovr_mesh *out);
+
 // One hand's state, OVR's shape (HandStateInternal without the timestamps).
 typedef struct {
     int tracked;                // the root pose and bones are this frame's
@@ -105,6 +124,7 @@ typedef struct {
     uint32_t pinch_bits;
     uint8_t pinch_low[5];       // frames each finger has been below the release level
     uint8_t fist_on[4];         // fist assist engaged per finger (index..little)
+    int firm_pinch;             // set by the caller: see kl_hands_to_ovr's pinch
 } kl_hands_ctx;
 
 void kl_hands_init(kl_hands_ctx *ctx);
@@ -142,6 +162,13 @@ void kl_hands_scale_bend(int hand, kl_ovr_hand *o, float gain, float cap_deg);
 // `ctx`, which may be NULL for no memory).
 void kl_hands_fist_assist(int hand, kl_hands_ctx *ctx, kl_ovr_hand *o, float from_deg,
                           float to_deg, float at_deg);
+
+// Steadies one hand's published pose, frame by frame: the wrist, every bone and
+// the pointer ray, still when the hand is still and prompt when it moves. The
+// pinch is left alone. Zero the state to start again (a hand newly seen).
+typedef struct { float raw[4], out[4], vel[3]; } kl_euro;
+typedef struct { int on; kl_euro root_p, root_q, ptr_p, ptr_q, bone[KLO_BONES]; } kl_hands_smooth;
+void kl_hands_steady(kl_hands_smooth *s, kl_ovr_hand *o, kl_hand_xf *ptr, float dt);
 
 const char *kl_hands_axis_name(int axis);       // "+x" .. "-z", "?"
 const char *kl_hands_bone_name(int bone);

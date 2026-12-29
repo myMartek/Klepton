@@ -266,6 +266,92 @@ enum TStatsCard {
         png(menuAfterPx, shots + "/menu-after.png")
         png(levelAfterPx, shots + "/level-after.png")
         print("  frames: \(shots)/{menu,level}-{before,after}.png")
+        // A panel the guest put UNDER its eye picture (kl_ovrp_overlay.under_eye; Puzzling Places' title
+        // menu): the real eye shader with inverse alpha, then the panel through kl_ov_under_f and
+        // KleptonOverlayDepth.underScene. In the eye picture (texture coordinates 0..1, y down): the
+        // panel's hole (alpha 1), a pointer in front of it (alpha 0), the game's world around it, and a
+        // strip of room on the right (alpha 1, outside the panel).
+        print("=== a panel under the eye picture ===")
+        do {
+            let N = 512
+            let ed = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: N, height: N, mipmapped: false)
+            ed.textureType = .type2DArray; ed.arrayLength = 1; ed.usage = .shaderRead
+            let eye = dev.makeTexture(descriptor: ed)!
+            var b = [UInt8](repeating: 0, count: N * N * 4)
+            for y in 0..<N { for x in 0..<N {
+                let i = (y * N + x) * 4
+                let pointer = abs(y - 256) < 12 && x < 270
+                let hole = x >= 156 && x < 356 && y >= 156 && y < 356
+                let room = x >= 460
+                let c: (UInt8, UInt8, UInt8, UInt8) = pointer ? (255, 0, 0, 0) : hole || room ? (0, 0, 0, 255) : (0, 0, 200, 0)
+                b[i] = c.0; b[i + 1] = c.1; b[i + 2] = c.2; b[i + 3] = c.3
+            } }
+            eye.replace(region: MTLRegionMake2D(0, 0, N, N), mipmapLevel: 0, slice: 0, withBytes: b, bytesPerRow: N * 4, bytesPerImage: N * N * 4)
+            // The panel: green, its lower half (as seen) half transparent.
+            let panel = texture(64, 64) { _, y in (0, 255, 0, y < 32 ? 255 : 128) }
+            let rlib = try! dev.makeLibrary(source: String(cString: kl_reproject_msl()), options: nil)
+            let ep = MTLRenderPipelineDescriptor()
+            ep.vertexFunction = rlib.makeFunction(name: "kl_reproject_v")
+            ep.fragmentFunction = rlib.makeFunction(name: "kl_reproject_f")
+            ep.colorAttachments[0].pixelFormat = .rgba8Unorm
+            ep.depthAttachmentPixelFormat = .depth32Float
+            let eyePipe = try! dev.makeRenderPipelineState(descriptor: ep)
+            pd.fragmentFunction = lib.makeFunction(name: "kl_ov_under_f")
+            KleptonOverlayDepth.underScene(pd.colorAttachments[0])
+            let underPipe = try! dev.makeRenderPipelineState(descriptor: pd)
+            let Q = kl_reproject_projection(1, 1, 1, 1, 0.03)
+            func run(alpha: UInt32, clear: Double, under: Bool) -> [UInt8] {
+                let M = 512
+                let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: M, height: M, mipmapped: false)
+                td.usage = .renderTarget; td.storageMode = .shared
+                let color = dev.makeTexture(descriptor: td)!
+                let dd = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float, width: M, height: M, mipmapped: false)
+                dd.usage = .renderTarget; dd.storageMode = .private
+                let rp = MTLRenderPassDescriptor()
+                rp.colorAttachments[0].texture = color
+                rp.colorAttachments[0].loadAction = .clear; rp.colorAttachments[0].storeAction = .store
+                rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, clear)
+                rp.depthAttachment.texture = dev.makeTexture(descriptor: dd)!
+                rp.depthAttachment.loadAction = .clear; rp.depthAttachment.clearDepth = 0
+                let cmd = queue.makeCommandBuffer()!
+                let enc = cmd.makeRenderCommandEncoder(descriptor: rp)!
+                enc.setFragmentSamplerState(sampler, index: 0)
+                var u = kl_reproject_build(nil, 0, matrix_identity_float4x4, matrix_identity_float4x4, Q, 0, 1, 0)
+                u.visible = 1; u.eye_alpha = alpha
+                var grid: [SIMD2<Float>] = [SIMD2(1, 1), SIMD2(0, 0), SIMD2(1, 0), SIMD2(0, 1), SIMD2(1, 1)]
+                enc.setRenderPipelineState(eyePipe)
+                enc.setDepthStencilState(nearerWins)
+                enc.setFragmentTexture(eye, index: 0); enc.setFragmentTexture(eye, index: 1)
+                enc.setVertexBytes(&u, length: MemoryLayout<kl_reproject_uniforms>.stride, index: 0)
+                enc.setVertexBytes(&grid, length: grid.count * 8, index: 1)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                var ov = quad(64, 64, at: SIMD3(0, 0, -2), size: SIMD2(2, 2))   // wider than its hole
+                var p = kl_overlay_build(&ov, 0, matrix_identity_float4x4, matrix_identity_float4x4, Q)
+                enc.setRenderPipelineState(under ? underPipe : pipe)
+                enc.setDepthStencilState(under ? inOrder : nearerWins)
+                enc.setFragmentTexture(panel, index: 0)
+                enc.setVertexBytes(&p, length: MemoryLayout<kl_overlay_uniforms>.stride, index: 0)
+                enc.setFragmentBytes(&p, length: MemoryLayout<kl_overlay_uniforms>.stride, index: 0)
+                enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+                enc.endEncoding(); cmd.commit(); cmd.waitUntilCompleted()
+                var out = [UInt8](repeating: 0, count: M * M * 4)
+                color.getBytes(&out, bytesPerRow: M * 4, from: MTLRegionMake2D(0, 0, M, M), mipmapLevel: 0)
+                return out
+            }
+            func at(_ f: [UInt8], _ x: Int, _ y: Int) -> [Int] { (0..<4).map { Int(f[(y * 512 + x) * 4 + $0]) } }
+            func near(_ a: [Int], _ b: [Int]) -> Bool { zip(a, b).allSatisfy { abs($0 - $1) <= 3 } }
+            let before = run(alpha: 0, clear: 1, under: false)
+            ok(near(at(before, 200, 249), [0, 255, 0, 255]), "before: reproduced — the panel covers the pointer")
+            for (name, alpha, clear) in [("no room", UInt32(KL_EYE_ALPHA_UNDERLAY_INVERSE), 1.0), ("room shown", UInt32(KL_EYE_ALPHA_INVERSE), 0.0)] {
+                let f = run(alpha: alpha, clear: clear, under: true)
+                ok(near(at(f, 200, 256), [255, 0, 0, 255]), "\(name): the pointer is in front of the panel \(at(f, 200, 256))")
+                ok(near(at(f, 200, 190), [0, 255, 0, 255]), "\(name): the panel shows through its hole \(at(f, 200, 190))")
+                ok(near(at(f, 200, 320), [0, 128, 0, 128]), "\(name): ...with its own transparency \(at(f, 200, 320))")
+                ok(near(at(f, 145, 190), [0, 0, 200, 255]), "\(name): the world around the hole is untouched \(at(f, 145, 190))")
+                ok(near(at(f, 490, 256), [0, 0, 0, 0]), "\(name): a hole without a panel stays open \(at(f, 490, 256))")
+            }
+        }
+
         print(failed ? "\n=== t_statscard FAILED ===" : "\n=== t_statscard: the metrics panel is over every quad ===")
         exit(failed ? 1 : 0)
     }

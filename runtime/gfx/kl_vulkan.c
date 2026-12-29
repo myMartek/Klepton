@@ -4683,7 +4683,8 @@ static VkResult VKAPI_CALL klvk_CreateImage(VkDevice dev, const VkImageCreateInf
                                        !strcmp(t, "x5420468924659233") ||
                                        !strcmp(t, "x2562090053828017") ||
                                        !strcmp(t, "x4688290") ||
-                                       !strcmp(t, "x3530820")));
+                                       !strcmp(t, "x3530820") ||
+                                       !strcmp(t, "x3931148300302917")));  // its Meta build 2.19
     }
     if (ci && (ci->usage & 0x40u) && no_transient) {
         mod = *ci;
@@ -10635,6 +10636,53 @@ static int klvk_viewindex_copy_on(void) {
     if (on < 0) on = kl_env_on("KL_VK_VIEWINDEX_COPY", 1);
     return on;
 }
+// KL_VK_INVARIANT: a vertex shader's Position declared Invariant, so MoltenVK
+// writes [[position, invariant]] and compiles it with preserveInvariance: two
+// programs drawing the same surface agree on its depth to the last bit, and
+// everything else keeps its fast math. The Vulkan counterpart of
+// KL_GLFB_INVARIANT. Returns a new module, or NULL if there is nothing to add.
+static uint32_t *klvk_spirv_invariant_position(const uint32_t *code, size_t nw, size_t *out_nw) {
+    if (!code || nw < 6 || code[0] != 0x07230203u) return NULL;
+    int vertex = 0;
+    size_t at = 0;                      // the decoration that names Position
+    for (size_t i = 5; i < nw; ) {
+        uint32_t len = code[i] >> 16, op = code[i] & 0xffffu;
+        if (!len || i + len > nw) return NULL;
+        if (op == 15 && len >= 3 && code[i + 1] == 0) vertex = 1;                   // OpEntryPoint Vertex
+        else if (!at && op == 71 && len == 4 && code[i + 2] == 11 && code[i + 3] == 0) at = i;
+        else if (!at && op == 72 && len == 5 && code[i + 3] == 11 && code[i + 4] == 0) at = i;
+        else if (op == 54) break;                                                   // the first function
+        i += len;
+    }
+    if (!vertex || !at) return NULL;
+    // The same target without "BuiltIn Position", and Invariant (18) instead.
+    uint32_t len = code[at] >> 16, op = code[at] & 0xffffu, add = len - 1;
+    for (size_t i = 5; i < nw && (code[i] & 0xffffu) != 54; i += code[i] >> 16)
+        if ((code[i] & 0xffffu) == op && (code[i] >> 16) == add && code[i + 1] == code[at + 1] &&
+            (op == 71 || code[i + 2] == code[at + 2]) && code[i + add - 1] == 18) return NULL;
+    uint32_t *out = malloc((nw + add) * sizeof *out);
+    if (!out) return NULL;
+    size_t end = at + len;
+    memcpy(out, code, end * sizeof *out);
+    out[end] = add << 16 | op;
+    for (uint32_t k = 1; k < add - 1; k++) out[end + k] = code[at + k];
+    out[end + add - 1] = 18;
+    memcpy(out + end + add, code + end, (nw - end) * sizeof *out);
+    *out_nw = nw + add;
+    return out;
+}
+// Default 1 for Escape Simulator, Steam build (x1435790): the snow on the floor
+// of its winter title screen broke into light and dark blocks, different per
+// eye and per frame (eye captures, 2026-12-28).
+static int klvk_invariant_on(void) {
+    static int on = -1;
+    if (on < 0) {
+        extern const char *kl_driver_target_name(void);
+        const char *t = kl_driver_target_name();
+        on = kl_env_on("KL_VK_INVARIANT", t && strcmp(t, "x1435790") == 0);
+    }
+    return on;
+}
 static int klvk_vrs_strip_on(void) {
     static int on = -1;
     if (on < 0) on = kl_env_on("KL_VK_VRS_STRIP", 1);
@@ -10762,6 +10810,18 @@ static VkResult VKAPI_CALL klvk_CreateShaderModule(VkDevice dev,
                 VKI("ViewIndex handed to a function: copied into a private variable in %u module(s) so far\n", said);
         }
     }
+    uint32_t *inv = NULL;
+    VkShaderModuleCreateInfo ivf;
+    if (ci && ci->pCode && !(ci->codeSize & 3u) && klvk_invariant_on()) {
+        size_t iw = 0;
+        if ((inv = klvk_spirv_invariant_position(ci->pCode, ci->codeSize / 4, &iw))) {
+            ivf = *ci; ivf.pCode = inv; ivf.codeSize = iw * 4; ci = &ivf;
+            static unsigned said;
+            unsigned k = __atomic_add_fetch(&said, 1, __ATOMIC_RELAXED);
+            if (k <= 3 || !(k % 200))
+                VKI("vertex position declared invariant in %u module(s) so far (KL_VK_INVARIANT)\n", k);
+        }
+    }
     VkResult r = klvk_CreateShaderModule0(dev, ci, alloc, out);
     if (r == VK_SUCCESS && out && ci && ci->pCode && !(ci->codeSize & 3u) && klvk_vin_on()) {
         klvk_vin_ent in;
@@ -10793,6 +10853,7 @@ static VkResult VKAPI_CALL klvk_CreateShaderModule(VkDevice dev,
             if (f) { fwrite(ci->pCode, 1, ci->codeSize, f); fclose(f); }
         }
     }
+    free(inv);
     free(vic);
     free(vrs);
     free(msfix);

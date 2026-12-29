@@ -4981,7 +4981,8 @@ static XrResult klxr_SuggestInteractionProfileBindings(
             // ...and Puzzling Places (x3530820), the same engine and the same two.
             if (kind == KLXR_SRC_NONE && strcmp(suffix, "/input/squeeze") == 0 &&
                 (klxr_moss_from_steam() || klxr_target_is("x9269393463181825") ||
-                 klxr_target_is("x4688290") || klxr_target_is("x3530820"))) {
+                 klxr_target_is("x4688290") || klxr_target_is("x3530820") ||
+                 klxr_target_is("x3931148300302917") /* its Meta build */)) {
                 kind = KLXR_SRC_BUTTON;
                 bit  = hand ? KL_OVRP_RAW_RHAND_TRIGGER : KL_OVRP_RAW_LHAND_TRIGGER;
             }

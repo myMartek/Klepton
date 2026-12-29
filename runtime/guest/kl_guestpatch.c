@@ -1123,7 +1123,32 @@ static const kl_gp_word k_bigscreen_hosting_editroom[] = {
     { 0x0d4ec1c, 0x1400000b, 0x1400000b, "fingerprint only (b 0xd4ec48)" },
 };
 
+// ---- Cubism 1.8.0 (version code 361, x2264524423619421): letting go of a piece ----
+//
+// FingerGrabber::CheckInteractUpDistance (0x2bf5468) lets go once thumb and finger
+// tip are 1 to 2.1 cm further apart than when the piece was taken, six frames
+// running (CheckInteractUp, 0x2bf4f5c). It takes the piece while the fingers are
+// still closing, follows them down only after another 6 cm, and does neither while
+// the index finger pinches, which with ARKit's hands lasts to 4.75 cm: the fingers
+// had to open several centimetres before the piece came off. Here the distance
+// alone decides, pinching or not; it follows the fingers down from 0.5 cm and
+// wants 0.9 to 1.4 cm more, for four frames. The new
+// values are constants the image already has on the page the code reads from; the
+// first two rows only check that they are there.
+static const kl_gp_word k_cubism_release[] = {
+    { 0xf0d498, 0xbba3d70a, 0xbba3d70a, "constant -0.005 (checked)" },
+    { 0xf0e534, 0x3c656042, 0x3c656042, "constant 0.014 (checked)" },
+    { 0x2bf5558, 0x34000074, 0x14000003, "a pinch does not skip the distance rule: cbz -> b" },
+    { 0x2bf561c, 0xbd438523, 0xbd449923, "range of the extra distance: -0.011 -> -0.005" },
+    { 0x2bf5644, 0xbd46a523, 0xbd553523, "largest extra distance: 0.021 -> 0.014" },
+    { 0x2bf5678, 0xbd446942, 0xbd449942, "follow closing fingers after: -0.06 -> -0.005" },
+    { 0x2bf4f6c, 0x7100191f, 0x7100111f, "frames apart before letting go: 6 -> 4" },
+};
+
 static const kl_gp_patch k_patches[] = {
+    { "cubism-release", "libil2cpp.so",
+      "a piece is let go when the fingers open a little over a centimetre",
+      k_cubism_release, sizeof k_cubism_release / sizeof *k_cubism_release },
     { "sourcevr-hl2-weapon-angle", "libclient.so",
       "the weapon angle's default and the middle of its slider are 27 (PS VR2 Sense grip), range 12..42",
       k_sourcevr_hl2_weapon_angle,
