@@ -422,6 +422,8 @@ final class KleptonCompositor {
     /// An underlay quad (Bigscreen's film): fills in what the eye picture left
     /// transparent, by 1 - the alpha the eye pass wrote. See encodeOverlays.
     private var underlayPipeline: MTLRenderPipelineState?
+    /// A panel the guest put under its eye picture (kl_ovrp_overlay.under_eye), with its own alpha.
+    private var underScenePipeline: MTLRenderPipelineState?
     /// ...and the pass after it that puts the drawable's alpha back to 1.
     private var alphaOnePipeline: MTLRenderPipelineState?
     /// The projection-layer pass for a layer that asks to be blended by its
@@ -1292,6 +1294,17 @@ final class KleptonCompositor {
             odesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
             odesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
             overlayPipeline = try? device.makeRenderPipelineState(descriptor: odesc)
+            // Panels the guest put under its eye picture (kl_ovrp_overlay.under_eye).
+            if klTargetName() == "x3931148300302917" || klEnvOn("KL_OVRP_LAYER_UNDER_EYE", default: false) {
+                let udesc = odesc.copy() as! MTLRenderPipelineDescriptor
+                udesc.fragmentFunction = olib.makeFunction(name: "kl_ov_under_f")
+                KleptonOverlayDepth.underScene(udesc.colorAttachments[0])
+                underScenePipeline = try? device.makeRenderPipelineState(descriptor: udesc)
+                alphaOnePipeline = try? makeAlphaOne(color: color, amplification: amplification)
+                if underScenePipeline == nil || alphaOnePipeline == nil {
+                    NSLog("[cp] the under-scene pipelines failed to build — every panel is drawn over the picture")
+                }
+            }
             // The underlay: the eye pass wrote the game's own alpha (KL_EYE_ALPHA_
             // UNDERLAY), so where the game left a hole the destination alpha is 0
             // and the film shows, and where it drew its UI it is 1 and the UI
@@ -1309,16 +1322,7 @@ final class KleptonCompositor {
                 odesc.colorAttachments[0].sourceAlphaBlendFactor = .oneMinusDestinationAlpha
                 odesc.colorAttachments[0].destinationAlphaBlendFactor = .one
                 underlayPipeline = try? device.makeRenderPipelineState(descriptor: odesc)
-                let adesc = MTLRenderPipelineDescriptor()
-                let alib = try device.makeLibrary(source: Self.alphaOneMSL, options: nil)
-                adesc.vertexFunction = alib.makeFunction(name: "kl_alpha1_v")
-                adesc.fragmentFunction = alib.makeFunction(name: "kl_alpha1_f")
-                adesc.colorAttachments[0].pixelFormat = color
-                adesc.colorAttachments[0].writeMask = .alpha
-                adesc.depthAttachmentPixelFormat = .depth32Float
-                adesc.stencilAttachmentPixelFormat = KleptonImmersion.stencilFormat
-                adesc.maxVertexAmplificationCount = amplification
-                alphaOnePipeline = try? device.makeRenderPipelineState(descriptor: adesc)
+                alphaOnePipeline = try? makeAlphaOne(color: color, amplification: amplification)
                 if underlayPipeline == nil || alphaOnePipeline == nil {
                     NSLog("[cp] the underlay pipelines failed to build — Bigscreen's film is drawn over the picture")
                 }
@@ -3750,7 +3754,8 @@ final class KleptonCompositor {
         // alpha goes back into each copy after it (KleptonMetalFXAlpha), or with
         // KL_MFX_MR_PAUSE=1 the linear path holds until passthrough ends. The
         // stored switch stays as it is either way.
-        let mr = mfxPause.frame(chosen: on, mixedReality: kl_ovrp_passthrough_live() != 0)
+        let mr = mfxPause.frame(chosen: on, mixedReality: kl_ovrp_passthrough_live() != 0
+                                || hasUnderScene())        // its holes are in the alpha too
         if let change = mr.change {
             switch change {
             case .paused:
@@ -4209,6 +4214,7 @@ final class KleptonCompositor {
         // Bigscreen's film under the picture (filmUnderlay): the eye pass then
         // writes the game's alpha, and encodeOverlays fills the hole.
         let underlay = hasUnderlay()
+        let underScene = hasUnderScene()
         for vi in viewIndices {
             let view = drawable.views[vi]
             var a = eyeSource(vi, stage)
@@ -4258,6 +4264,7 @@ final class KleptonCompositor {
             }
             u.visible = alloc == nil ? 0 : 1
             if underlay && u.eye_alpha == 0 { u.eye_alpha = UInt32(KL_EYE_ALPHA_UNDERLAY) }
+            if underScene && u.eye_alpha == 0 { u.eye_alpha = UInt32(KL_EYE_ALPHA_UNDERLAY_INVERSE) }
             uniforms.append(u)
             sources.append(alloc?.texture)
         }
@@ -4499,7 +4506,8 @@ final class KleptonCompositor {
         let panels = encodeOverlays(enc, viewIndices: viewIndices, drawable: drawable,
                                     originFromHead: originFromHead,
                                     writeDepth: visible == 0,
-                                    underEye: underlay && visible > 0)
+                                    underEye: underlay && visible > 0,
+                                    underScene: underScene && visible > 0)
         drawable.endEncoding(enc)
         // "How many eyes got a picture", which is what the caller counts black
         // frames with — and a panel IS a picture. Without this a guest that
@@ -4823,7 +4831,8 @@ final class KleptonCompositor {
                                 originFromHead: simd_float4x4,
                                 writeDepth: Bool,
                                 backdrop: Bool = true,
-                                underEye: Bool = false) -> Int {
+                                underEye: Bool = false,
+                                underScene: Bool = false) -> Int {
         guard overlaysEnabled, let overPipe = overlayPipeline else { return 0 }
         var pipe = overPipe
         // .greater against that same clear, and the shader's own projected
@@ -4844,8 +4853,11 @@ final class KleptonCompositor {
         // underlays alone, into the hole the eye pass left (underlayPipeline),
         // then the drawable's alpha back to 1, then everything else as always.
         var drewUnder = false
-        for round in (underEye ? [0, 1] : [1]) {
-        if round == 1 && drewUnder, let a1 = alphaOnePipeline {
+        for round in (underEye || underScene ? [0, 1] : [1]) {
+        // While the guest shows the room, the alpha left now is where the room is.
+        if round == 1 && underScene && kl_ovrp_passthrough_live() != 0 {
+            if let depthState { enc.setDepthStencilState(depthState) }
+        } else if round == 1 && (drewUnder || underScene), let a1 = alphaOnePipeline {
             if let depthPassState { enc.setDepthStencilState(depthPassState) }
             enc.setRenderPipelineState(a1)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -4853,16 +4865,18 @@ final class KleptonCompositor {
             // been drawn under.
             if let depthState { enc.setDepthStencilState(depthState) }
         }
-        pipe = round == 0 ? (underlayPipeline ?? overPipe) : overPipe
+        pipe = round == 0 ? ((underScene ? underScenePipeline : underlayPipeline) ?? overPipe) : overPipe
         // Underlays front to back, in submit order: OVROverlay files a smaller
         // compositionDepth first and means it IN FRONT, and an underlay fills
         // the hole it is drawn into (underlayPipeline), so the first drawn
         // wins where two overlap — Bigscreen's near browser panel over the
         // screen behind it.
-        for i in 0..<n {
+        // (Unreal lists its layers back to front, so those go in reverse.)
+        for k in 0..<n {
+            let i = round == 0 && underScene ? n - 1 - k : k
             var ov = kl_ovrp_overlay()
             guard kl_ovrp_overlay_get(Int32(i), &ov) != 0 else { continue }
-            let under = underEye && Self.isUnderlay(ov)
+            let under = underScene ? ov.under_eye != 0 : underEye && Self.isUnderlay(ov)
             if (round == 0) != under { continue }
             // Equirect layers are the loading/menu backdrop, which the host
             // draws itself from the real mp4 (drawLoadingSkybox). The guest's
@@ -4986,7 +5000,10 @@ final class KleptonCompositor {
             // its behind-everything compare; restore the quad's before drawing.
             // An underlay is drawn into the eye pass's hole whatever its distance:
             // the eye pass's own depth is in front of it everywhere.
-            if round == 0, let depthPassState { enc.setDepthStencilState(depthPassState) }
+            // One under the scene writes its distance: its hole has no depth of its
+            // own, and the display places what it shows by the depth.
+            if round == 0, underScene, let overlayOrderState { enc.setDepthStencilState(overlayOrderState) }
+            else if round == 0, let depthPassState { enc.setDepthStencilState(depthPassState) }
             else if writeDepth, let depthState { enc.setDepthStencilState(depthState) }
             // ...or, where asked for, the state that lets each quad land over
             // the ones before it whatever their distances.
@@ -5876,6 +5893,27 @@ final class KleptonCompositor {
         }
         fragment float4 kl_alpha1_f() { return float4(0.0, 0.0, 0.0, 1.0); }
         """
+    private func makeAlphaOne(color: MTLPixelFormat, amplification: Int) throws -> MTLRenderPipelineState {
+        let adesc = MTLRenderPipelineDescriptor()
+        let alib = try device.makeLibrary(source: Self.alphaOneMSL, options: nil)
+        adesc.vertexFunction = alib.makeFunction(name: "kl_alpha1_v")
+        adesc.fragmentFunction = alib.makeFunction(name: "kl_alpha1_f")
+        adesc.colorAttachments[0].pixelFormat = color
+        adesc.colorAttachments[0].writeMask = .alpha
+        adesc.depthAttachmentPixelFormat = .depth32Float
+        adesc.stencilAttachmentPixelFormat = KleptonImmersion.stencilFormat
+        adesc.maxVertexAmplificationCount = amplification
+        return try device.makeRenderPipelineState(descriptor: adesc)
+    }
+    /// Does this frame have a panel the guest put under its eye picture?
+    private func hasUnderScene() -> Bool {
+        guard underScenePipeline != nil, alphaOnePipeline != nil else { return false }
+        for i in 0..<Int(kl_ovrp_overlay_count()) {
+            var ov = kl_ovrp_overlay()
+            if kl_ovrp_overlay_get(Int32(i), &ov) != 0, ov.under_eye != 0 { return true }
+        }
+        return false
+    }
     /// 1 when this frame has a visible underlay quad to draw under the eye picture.
     private func hasUnderlay() -> Bool {
         guard Self.filmUnderlay, underlayPipeline != nil, alphaOnePipeline != nil,

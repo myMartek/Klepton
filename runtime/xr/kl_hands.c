@@ -3,6 +3,7 @@
 #include "kl_hands.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 // ---- small vector and rotation helpers ------------------------------------
@@ -449,15 +450,33 @@ int kl_hands_to_ovr(int hand, const kl_hand_xf j[KLH_JOINTS], uint32_t tracked,
         if (vlen(vsub(jp(j, k_finger_of_tip[fi]), jp(j, knuckle))) < 0.045f) rolled++;
     }
     int fist = rolled >= 2;
+    //
+    // Firm (kl_hands_ctx.firm_pinch): for a game that takes a pinch let go and
+    // taken again within half a second as a double pinch. Curled fingers beside a
+    // pinch are no fist while the index finger is not rolled in itself, and never
+    // end one that is on; and it lets go only when the tips are 5.2 cm apart for
+    // 9 frames (0.1 s), or clearly open (6.5 cm) for 4. While on, its strength
+    // reads 1, so a game with thresholds of its own sees the same steady pinch.
+    int firm = c->firm_pinch;
+    if (firm && vlen(vsub(jp(j, KLH_INDEX_TIP), jp(j, KLH_INDEX_KNUCKLE))) >= 0.045f) fist = 0;
     v3 tt = jp(j, KLH_THUMB_TIP);
     float thumb = 0;
     uint32_t bits = 0;
     for (int fi = 1; fi < 5; fi++) {
         float d = vlen(vsub(jp(j, k_finger_of_tip[fi]), tt));
-        float v = fist ? 0 : clampf((0.055f - d) / (0.055f - 0.030f), 0, 1);
+        int was = (int)(c->pinch_bits >> fi & 1);
+        float v = fist && !(firm && was) ? 0 : clampf((0.055f - d) / (0.055f - 0.030f), 0, 1);
+        if (firm) {
+            int on = v > 0.8f;
+            if (on || (was && d < 0.052f)) c->pinch_low[fi] = 0;
+            else if (was) c->pinch_low[fi] = (uint8_t)(c->pinch_low[fi] + (d > 0.065f ? 3 : 1));
+            if (on || (was && c->pinch_low[fi] < (d > 0.065f ? 12 : 9))) { bits |= 1u << fi; v = 1; }
+            out->pinch[fi] = v;
+            if (v > thumb) thumb = v;
+            continue;
+        }
         out->pinch[fi] = v;
         if (v > thumb) thumb = v;
-        int was = (int)(c->pinch_bits >> fi & 1);
         if (v > 0.8f) { bits |= 1u << fi; c->pinch_low[fi] = 0; }
         else if (was && !fist) {
             if (v > 0.3f) c->pinch_low[fi] = 0;
@@ -636,4 +655,299 @@ void kl_hands_fist_assist(int hand, kl_hands_ctx *ctx, kl_ovr_hand *o, float fro
             q_mul(bind[hand].bone[first[f] + k].pose.q, nd, o->rot[first[f] + k]);
         }
     }
+}
+
+// ---- the hand mesh --------------------------------------------------------------
+//
+// The surface of a blended union of capsules round the bones, taken with surface
+// nets (one vertex per grid cell the surface crosses). It is meshed with the
+// fingers spread, so neighbours do not grow together, and every vertex is then
+// carried back to the bind pose by its own skin weights.
+
+typedef struct { int bone, finger; v3 a, b; float ra, rb; } mesh_cap;   // finger -1 = palm
+typedef struct { float q[4]; v3 p; } mesh_xf;
+
+static void mesh_fk(const kl_ovr_skel *sk, int spread, mesh_xf g[KLO_BONES]) {
+    for (int b = 0; b < KLO_BONES; b++) {
+        const kl_hand_xf *l = &sk->bone[b].pose;
+        int par = sk->bone[b].parent;
+        if (par < 0) { memcpy(g[b].q, l->q, sizeof g[b].q); g[b].p = vp(l->p); continue; }
+        g[b].p = vadd(g[par].p, q_rot(g[par].q, vp(l->p)));
+        q_mul(g[par].q, l->q, g[b].q);
+        float deg = !spread ? 0 : b == KLO_INDEX1 ? 11 : b == KLO_MIDDLE1 ? 1
+                  : b == KLO_RING1 ? -9 : b == KLO_PINKY1 ? -19 : 0;
+        if (deg != 0) {
+            float h = deg * 0.00872665f, y[4] = { 0, sinf(h), 0, cosf(h) }, r[4];
+            q_mul(y, g[b].q, r);
+            memcpy(g[b].q, r, sizeof r);
+        }
+    }
+}
+
+static float mesh_cap_dist(const mesh_cap *c, v3 p) {
+    v3 ab = vsub(c->b, c->a), ap = vsub(p, c->a);
+    float l2 = vdot(ab, ab), t = l2 > 1e-12f ? vdot(ap, ab) / l2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    return vlen(vsub(ap, vmul(ab, t))) - (c->ra + (c->rb - c->ra) * t);
+}
+
+// Within a finger (or the palm) the plain union, whose capsules share their
+// radius at each joint: blending those would swell every joint into a knuckle.
+// Only different parts are blended: fingers barely, fingers into the palm softly.
+static float mesh_blend(float a, float b, float k) {
+    float h = k - fabsf(a - b);
+    return (a < b ? a : b) - (h > 0 ? h * h / (4 * k) : 0);
+}
+
+static float mesh_field(const mesh_cap *c, int n, v3 p) {
+    float part[6] = { 1, 1, 1, 1, 1, 1 };           // palm, thumb, index .. little
+    for (int i = 0; i < n; i++) {
+        float e = mesh_cap_dist(&c[i], p);
+        if (e < part[c[i].finger + 1]) part[c[i].finger + 1] = e;
+    }
+    float d = part[2];
+    for (int f = 3; f < 6; f++) d = mesh_blend(d, part[f], 0.003f);
+    return mesh_blend(mesh_blend(part[0], d, 0.006f), part[1], 0.016f);
+}
+
+static v3 mesh_normal(const mesh_cap *c, int n, v3 p) {
+    const float e = 0.003f;                 // wide: shades over the ribs and the grid
+    return vnorm(V(mesh_field(c, n, V(p.x + e, p.y, p.z)) - mesh_field(c, n, V(p.x - e, p.y, p.z)),
+                   mesh_field(c, n, V(p.x, p.y + e, p.z)) - mesh_field(c, n, V(p.x, p.y - e, p.z)),
+                   mesh_field(c, n, V(p.x, p.y, p.z + e)) - mesh_field(c, n, V(p.x, p.y, p.z - e))));
+}
+
+// Four bones and weights for a point: the bones of the nearest finger and the
+// wrist, by distance to each one's capsule.
+static void mesh_weights(const mesh_cap *c, int n, v3 p, int16_t bone[4], float w[4]) {
+    int finger = -1;
+    float best = 1, d[KLO_BONES];
+    for (int b = 0; b < KLO_BONES; b++) d[b] = 1;
+    for (int i = 0; i < n; i++) {
+        float e = mesh_cap_dist(&c[i], p);
+        if (c[i].finger >= 0 && e < best) { best = e; finger = c[i].finger; }
+    }
+    for (int i = 0; i < n; i++) {
+        if (c[i].finger >= 0 && c[i].finger != finger) continue;
+        float e = mesh_cap_dist(&c[i], p);
+        if (e < d[c[i].bone]) d[c[i].bone] = e;
+    }
+    memset(w, 0, 4 * sizeof *w);
+    memset(bone, 0, 4 * sizeof *bone);
+    float sum = 0;
+    for (int k = 0; k < 4; k++) {
+        int m = -1;
+        for (int b = 0; b < KLO_BONES; b++) if (d[b] < 1 && (m < 0 || d[b] < d[m])) m = b;
+        if (m < 0) break;
+        float x = 0.0025f / (0.0025f + (d[m] > 0 ? d[m] : 0));
+        bone[k] = (int16_t)m; w[k] = x * x * x * x; sum += w[k];
+        d[m] = 1;
+    }
+    for (int k = 0; k < 4; k++) w[k] /= sum;
+}
+
+// The left hand at grid step h. 0 when it does not fit the format's limits.
+static int mesh_left(float h, kl_ovr_mesh *m) {
+    kl_ovr_skel sk;
+    kl_hands_bind(0, &sk);
+    mesh_xf bind[KLO_BONES], open[KLO_BONES];
+    mesh_fk(&sk, 0, bind);
+    mesh_fk(&sk, 1, open);
+    mesh_cap c[48];
+    int n = 0;
+    // The palm: a cushion filled from the wrist to the line of the knuckles
+    // (close ribs, so no ridges show), and a short rounded wrist behind it.
+    static const int knuckle[4] = { KLO_INDEX1, KLO_MIDDLE1, KLO_RING1, KLO_PINKY1 };
+    for (int i = 0; i <= 15; i++) {
+        float t = i / 15.0f, u = t * 3;
+        int k = u >= 3 ? 2 : (int)u;
+        v3 a = open[knuckle[k]].p, b = open[knuckle[k + 1]].p;
+        v3 e = vadd(a, vmul(vsub(b, a), u - k));
+        float across = 0.017f - 0.034f * t;             // + toward the thumb
+        c[n++] = (mesh_cap){ KLO_WRIST, -1, V(0.010f, e.y * 0.3f, -across), vmul(e, 0.96f),
+                             0.0165f, 0.0125f - 0.0015f * t };
+        if (i % 3 == 0)
+            c[n++] = (mesh_cap){ KLO_WRIST, -1, V(-0.022f, 0, -across * 0.8f),
+                                 V(0.010f, e.y * 0.3f, -across), 0.0160f, 0.0165f };
+    }
+    // The ball of the thumb.
+    c[n++] = (mesh_cap){ KLO_THUMB0, 0, open[KLO_THUMB0].p, open[KLO_THUMB1].p, 0.0180f, 0.0150f * 1.09f };
+    static const struct { int bone, next, finger; float ra, rb; } seg[15] = {
+        { KLO_THUMB1, KLO_THUMB2, 0, 0.0150f, 0.0122f }, { KLO_THUMB2, KLO_THUMB3, 0, 0.0122f, 0.0112f },
+        { KLO_THUMB3, KLO_THUMB_TIP, 0, 0.0112f, 0.0092f },
+        { KLO_INDEX1, KLO_INDEX2, 1, 0.0110f, 0.0098f }, { KLO_INDEX2, KLO_INDEX3, 1, 0.0098f, 0.0090f },
+        { KLO_INDEX3, KLO_INDEX_TIP, 1, 0.0090f, 0.0077f },
+        { KLO_MIDDLE1, KLO_MIDDLE2, 2, 0.0112f, 0.0100f }, { KLO_MIDDLE2, KLO_MIDDLE3, 2, 0.0100f, 0.0091f },
+        { KLO_MIDDLE3, KLO_MIDDLE_TIP, 2, 0.0091f, 0.0078f },
+        { KLO_RING1, KLO_RING2, 3, 0.0107f, 0.0095f }, { KLO_RING2, KLO_RING3, 3, 0.0095f, 0.0087f },
+        { KLO_RING3, KLO_RING_TIP, 3, 0.0087f, 0.0074f },
+        { KLO_PINKY1, KLO_PINKY2, 4, 0.0096f, 0.0084f }, { KLO_PINKY2, KLO_PINKY3, 4, 0.0084f, 0.0077f },
+        { KLO_PINKY3, KLO_PINKY_TIP, 4, 0.0077f, 0.0066f },
+    };
+    for (int i = 0; i < 15; i++) {
+        v3 a = open[seg[i].bone].p, b = open[seg[i].next].p;
+        float ra = seg[i].ra * 1.09f, rb = seg[i].rb * 1.09f;
+        int tip = seg[i].next >= KLO_THUMB_TIP;     // the tip joint is where the finger ends
+        if (tip) b = vsub(b, vmul(vnorm(vsub(b, a)), rb));
+        c[n++] = (mesh_cap){ seg[i].bone, seg[i].finger, a, b, ra, rb };
+    }
+    v3 lo = V(1, 1, 1), hi = V(-1, -1, -1);
+    for (int i = 0; i < n; i++) for (int e = 0; e < 2; e++) {
+        v3 p = e ? c[i].b : c[i].a;
+        float r = 0.026f;
+        lo = V(fminf(lo.x, p.x - r), fminf(lo.y, p.y - r), fminf(lo.z, p.z - r));
+        hi = V(fmaxf(hi.x, p.x + r), fmaxf(hi.y, p.y + r), fmaxf(hi.z, p.z + r));
+    }
+    int nx = (int)((hi.x - lo.x) / h) + 2, ny = (int)((hi.y - lo.y) / h) + 2, nz = (int)((hi.z - lo.z) / h) + 2;
+    size_t cells = (size_t)nx * ny * nz;
+    float *f = malloc(cells * sizeof *f);
+    int *id = malloc(cells * sizeof *id);
+    int ok = f && id;
+    uint32_t nv = 0, ni = 0;
+#define AT(x, y, z) (((size_t)(z) * ny + (y)) * nx + (x))
+    if (ok) for (int z = 0; z < nz; z++) for (int y = 0; y < ny; y++) for (int x = 0; x < nx; x++) {
+        f[AT(x, y, z)] = mesh_field(c, n, V(lo.x + x * h, lo.y + y * h, lo.z + z * h));
+        id[AT(x, y, z)] = -1;
+    }
+    for (int z = 0; ok && z < nz - 1; z++) for (int y = 0; ok && y < ny - 1; y++) for (int x = 0; ok && x < nx - 1; x++) {
+        v3 s = V(0, 0, 0);
+        int cuts = 0;
+        for (int e = 0; e < 12; e++) {              // the cell's edges: 4 along each axis
+            int ax = e >> 2, u = e & 1, v = e >> 1 & 1;
+            int o[3] = { ax == 0 ? 0 : u, ax == 1 ? 0 : ax == 0 ? u : v, ax == 2 ? 0 : v };
+            int q[3] = { o[0] + (ax == 0), o[1] + (ax == 1), o[2] + (ax == 2) };
+            float a = f[AT(x + o[0], y + o[1], z + o[2])], b = f[AT(x + q[0], y + q[1], z + q[2])];
+            if ((a < 0) == (b < 0)) continue;
+            float t = a / (a - b);
+            s = vadd(s, V(o[0] + t * (ax == 0), o[1] + t * (ax == 1), o[2] + t * (ax == 2)));
+            cuts++;
+        }
+        if (!cuts) continue;
+        if (nv == KLO_MESH_VERTS) { ok = 0; break; }
+        s = vmul(s, 1.0f / cuts);
+        v3 p = V(lo.x + (x + s.x) * h, lo.y + (y + s.y) * h, lo.z + (z + s.z) * h);
+        v3 nn = mesh_normal(c, n, p);
+        p = vsub(p, vmul(nn, mesh_field(c, n, p)));     // onto the surface itself
+        nn = mesh_normal(c, n, p);
+        mesh_weights(c, n, p, m->bone[nv], m->weight[nv]);
+        v3 bp = V(0, 0, 0), bn = V(0, 0, 0);            // spread -> bind
+        for (int k = 0; k < 4; k++) {
+            int b = m->bone[nv][k];
+            float w = m->weight[nv][k], inv[4] = { -open[b].q[0], -open[b].q[1], -open[b].q[2], open[b].q[3] };
+            v3 l = q_rot(inv, vsub(p, open[b].p)), ln = q_rot(inv, nn);
+            bp = vadd(bp, vmul(vadd(bind[b].p, q_rot(bind[b].q, l)), w));
+            bn = vadd(bn, vmul(q_rot(bind[b].q, ln), w));
+        }
+        bn = vnorm(bn);
+        memcpy(m->pos[nv], &bp, sizeof m->pos[nv]);
+        memcpy(m->nrm[nv], &bn, sizeof m->nrm[nv]);
+        m->uv[nv][0] = (bp.x + 0.02f) / 0.23f;
+        m->uv[nv][1] = 0.5f + bp.z / 0.23f;
+        id[AT(x, y, z)] = (int)nv++;
+    }
+    // A quad round every grid edge the surface crosses.
+    for (int z = 1; ok && z < nz - 1; z++) for (int y = 1; ok && y < ny - 1; y++) for (int x = 1; ok && x < nx - 1; x++)
+        for (int ax = 0; ax < 3; ax++) {
+            float a = f[AT(x, y, z)], b = f[AT(x + (ax == 0), y + (ax == 1), z + (ax == 2))];
+            if ((a < 0) == (b < 0)) continue;
+            int u[3] = { ax == 1, ax == 2, ax == 0 }, v[3] = { ax == 2, ax == 0, ax == 1 };
+            int q[4] = { id[AT(x - u[0] - v[0], y - u[1] - v[1], z - u[2] - v[2])],
+                         id[AT(x - v[0], y - v[1], z - v[2])], id[AT(x, y, z)],
+                         id[AT(x - u[0], y - u[1], z - u[2])] };
+            if (ni + 6 > KLO_MESH_INDICES || q[0] < 0 || q[1] < 0 || q[2] < 0 || q[3] < 0) { ok = 0; break; }
+            int in = a >= 0;                            // the surface faces against the axis
+            int t[6] = { q[0], in ? q[1] : q[2], in ? q[2] : q[1], q[0], in ? q[2] : q[3], in ? q[3] : q[2] };
+            for (int k = 0; k < 6; k++) m->idx[ni++] = (int16_t)t[k];
+        }
+#undef AT
+    free(f);
+    free(id);
+    m->nv = nv;
+    m->ni = ni;
+    return ok;
+}
+
+int kl_hands_mesh(int hand, kl_ovr_mesh *out) {
+    int ok = 0;
+    for (float h = 0.0036f; !ok && h < 0.008f; h += 0.0003f) {
+        memset(out, 0, sizeof *out);
+        ok = mesh_left(h, out);
+    }
+    if (!ok) { memset(out, 0, sizeof *out); return 0; }
+    out->type = hand;
+    if (hand) {                                         // the mirror: positions negate
+        for (uint32_t i = 0; i < out->nv; i++) for (int k = 0; k < 3; k++) {
+            out->pos[i][k] = -out->pos[i][k];
+            out->nrm[i][k] = -out->nrm[i][k];
+        }
+        for (uint32_t i = 0; i + 2 < out->ni; i += 3) {
+            int16_t t = out->idx[i + 1]; out->idx[i + 1] = out->idx[i + 2]; out->idx[i + 2] = t;
+        }
+    }
+    return 1;
+}
+
+// ---- steadying ------------------------------------------------------------------
+//
+// A One Euro filter (Casiez, Roussel & Vogel, CHI 2012): a low-pass whose cutoff
+// rises with speed. The speed is taken from the filtered VELOCITY VECTOR, not from
+// its length each frame, so tremble that goes nowhere does not open the filter.
+
+static float euro_alpha(float cutoff, float dt) {
+    return 1 / (1 + 1 / (6.2831853f * cutoff * dt));
+}
+
+static void euro_pos(float p[3], kl_euro *e, float dt, float min_hz, float beta) {
+    float av = euro_alpha(2.0f, dt), s2 = 0;
+    for (int k = 0; k < 3; k++) {
+        e->vel[k] += ((p[k] - e->raw[k]) / dt - e->vel[k]) * av;
+        e->raw[k] = p[k];
+        s2 += e->vel[k] * e->vel[k];
+    }
+    float a = euro_alpha(min_hz + beta * sqrtf(s2), dt);
+    for (int k = 0; k < 3; k++) p[k] = e->out[k] += (p[k] - e->out[k]) * a;
+}
+
+static void euro_rot(float q[4], kl_euro *e, float dt, float min_hz, float beta) {
+    float inv[4] = { -e->raw[0], -e->raw[1], -e->raw[2], e->raw[3] }, d[4];
+    q_mul(q, inv, d);
+    float sg = d[3] < 0 ? -2.0f : 2.0f, av = euro_alpha(2.0f, dt), s2 = 0;
+    for (int k = 0; k < 3; k++) {
+        e->vel[k] += (sg * d[k] / dt - e->vel[k]) * av;     // rad/s, small angles
+        s2 += e->vel[k] * e->vel[k];
+    }
+    memcpy(e->raw, q, sizeof e->raw);
+    float a = euro_alpha(min_hz + beta * sqrtf(s2), dt), dot = 0, n = 0;
+    for (int k = 0; k < 4; k++) dot += q[k] * e->out[k];
+    for (int k = 0; k < 4; k++) {
+        e->out[k] += ((dot < 0 ? -q[k] : q[k]) - e->out[k]) * a;
+        n += e->out[k] * e->out[k];
+    }
+    n = sqrtf(n);
+    for (int k = 0; k < 4; k++) q[k] = e->out[k] = n > 1e-6f ? e->out[k] / n : q[k];
+}
+
+static void euro_start(kl_euro *e, const float *v, int n) {
+    memset(e, 0, sizeof *e);
+    memcpy(e->raw, v, (size_t)n * sizeof *v);
+    memcpy(e->out, v, (size_t)n * sizeof *v);
+}
+
+void kl_hands_steady(kl_hands_smooth *s, kl_ovr_hand *o, kl_hand_xf *ptr, float dt) {
+    if (!s->on) {
+        s->on = 1;
+        euro_start(&s->root_p, o->root.p, 3);
+        euro_start(&s->root_q, o->root.q, 4);
+        euro_start(&s->ptr_p, ptr->p, 3);
+        euro_start(&s->ptr_q, ptr->q, 4);
+        for (int b = 2; b < KLO_BONES; b++) euro_start(&s->bone[b], o->rot[b], 4);
+        return;
+    }
+    dt = clampf(dt, 1.0f / 240, 1.0f / 30);
+    euro_pos(o->root.p, &s->root_p, dt, 1.5f, 25.0f);
+    euro_rot(o->root.q, &s->root_q, dt, 1.5f, 3.0f);
+    for (int b = 2; b < KLO_BONES; b++) euro_rot(o->rot[b], &s->bone[b], dt, 2.0f, 2.0f);
+    // The ray's far end magnifies any tremble, so it is held harder.
+    euro_pos(ptr->p, &s->ptr_p, dt, 1.2f, 20.0f);
+    euro_rot(ptr->q, &s->ptr_q, dt, 0.9f, 6.0f);
 }

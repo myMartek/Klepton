@@ -3034,7 +3034,8 @@ final class KleptonControllers {
     /// Cubism: a Sense controller that is only switched on, lying somewhere, is
     /// not the input. It was taken for one (connected = held), and the game, given
     /// neither hands nor a moving controller, stopped at "Controllers not found".
-    private static let controllerMustBeHeld = klTargetName() == "x2264524423619421"
+    /// Puzzling Places' Meta build (x3931148300302917) likewise plays with either.
+    private static let controllerMustBeHeld = ["x2264524423619421", "x3931148300302917"].contains(klTargetName())
     private var inHand = [false, false]
     private var lastPress: [TimeInterval] = [-1000, -1000]
 

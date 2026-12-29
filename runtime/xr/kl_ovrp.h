@@ -513,6 +513,9 @@ typedef struct {
     float eq_hscale;
     int color_override;
     float color_scale[4], color_offset[4];
+    // 1 when the guest put this layer UNDER its eye layer and left a hole in the
+    // eye picture for it (KL_OVRP_LAYER_UNDER_EYE, kl_ovrp.c).
+    int under_eye;
 } kl_ovrp_overlay;
 
 // How many non-eye layers the guest submitted with its most recent frame, and

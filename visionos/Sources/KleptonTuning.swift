@@ -325,6 +325,7 @@ final class KleptonRendering: ObservableObject {
             || t == "x2718606324833775"     // Angry Birds VR: its mixed reality mode (2026-10-18)
             || t == "x24151641901194680"    // Spatial Zombies: mixed reality only (2026-10-28)
             || t == "x3530820"              // Puzzling Places: its passthrough mode (KL_XR_ROOM_BLEND)
+            || t == "x3931148300302917"     // ...and its Meta build's (KL_OVRP_PASSTHROUGH)
             || klEnvOn("KL_OVRP_PASSTHROUGH", default: false)
     }()
     @Published var maxRate: Int {

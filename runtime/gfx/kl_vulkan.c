@@ -4683,7 +4683,8 @@ static VkResult VKAPI_CALL klvk_CreateImage(VkDevice dev, const VkImageCreateInf
                                        !strcmp(t, "x5420468924659233") ||
                                        !strcmp(t, "x2562090053828017") ||
                                        !strcmp(t, "x4688290") ||
-                                       !strcmp(t, "x3530820")));
+                                       !strcmp(t, "x3530820") ||
+                                       !strcmp(t, "x3931148300302917")));  // its Meta build 2.19
     }
     if (ci && (ci->usage & 0x40u) && no_transient) {
         mod = *ci;

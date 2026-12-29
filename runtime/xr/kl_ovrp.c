@@ -1952,7 +1952,8 @@ static int klovrp_title_cap(const char *t) {
         // what it is recommended — 3072x2464 became 5376x4312 an eye (on
         // device, 2026-12-27) — and its scene targets are real memory now
         // (KL_VK_NO_TRANSIENT). 1760 here is about 3080x2464 drawn.
-        if (t && strcmp(t, "x3530820") == 0) cap_dflt = 1760;
+        if (t && (strcmp(t, "x3530820") == 0 ||
+                  strcmp(t, "x3931148300302917") == 0 /* its Meta build */)) cap_dflt = 1760;
         // Moss: the display's own size, with foveated rendering at "high" (targets.py) and the game's own
         // 1.5x held to it (KL_OVRP_EYE_DESC_CAP). The owner's setting on the headset, 2026-10-13: "hoch ist
         // definitiv besser"; 8 ms of GPU a frame.
@@ -5842,6 +5843,11 @@ static void klovrp_grab_trace(int hand, const klovrp_pose *v) {
 //   Told no, it drew a bare hand as a Touch controller. Its runtime settings ask
 //   for the OVR hand skeleton, so it reads ovrp_GetHandState, not GetHandState3.
 //
+//   Puzzling Places, Meta build (x3931148300302917): plays with bare hands or
+//   controllers. Unreal's OculusXR plugin asks for controller type Hands and
+//   reads ovrp_GetHandState2; like Cubism it takes GetHandTrackingEnabled as
+//   the current input.
+//
 // Hands are the input — ConnectedControllers/ActiveController say Hands (0x60)
 // and the hand nodes are the wrist — unless a Sense controller is in a hand.
 // While one is, the frontend says so (state 2) and everything is the Touch pair
@@ -5855,7 +5861,8 @@ static int klovrp_hands_title(void) {
         on = kl_env_on("KL_OVRP_HANDS", !strcmp(t, "x3793077684043441") ||
                                         !strcmp(t, "x2718606324833775") ||
                                         !strcmp(t, "x8016534201745429") ||
-                                        !strcmp(t, "x2264524423619421"));
+                                        !strcmp(t, "x2264524423619421") ||
+                                        !strcmp(t, "x3931148300302917"));
         if (on) fprintf(stderr, "  [hands] hand tracking for %s on (KL_OVRP_HANDS=0 turns it off)\n", t);
     }
     return on;
@@ -5986,6 +5993,13 @@ void kl_ovrp_set_hand_joints(int hand, int state, const float *xf, uint32_t trac
             kl_hands_force_axis(&g_hj_ctx[0], forced);
             kl_hands_force_axis(&g_hj_ctx[1], forced);
         }
+        // KL_OVRP_HANDS_FIRM_PINCH=1: a pinch that does not flicker (kl_hands_to_ovr).
+        // Default on for Puzzling Places' Meta build: a held pinch that broke for a
+        // few frames was its double pinch, which loads the piece as a slingshot and
+        // shoots it off at the next release.
+        const char *tn = kl_driver_target_name();
+        g_hj_ctx[0].firm_pinch = g_hj_ctx[1].firm_pinch =
+            kl_env_on("KL_OVRP_HANDS_FIRM_PINCH", tn && !strcmp(tn, "x3931148300302917"));
     }
     // KL_OVRP_HANDS_ONLY=1: hands are the input even with controllers paired —
     // a controller in a hand is that hand not seen (ARKit loses a hand that
@@ -6032,6 +6046,17 @@ void kl_ovrp_set_hand_joints(int hand, int state, const float *xf, uint32_t trac
     }
     kl_ovr_hand o;
     int ok = kl_hands_to_ovr(hand, j, tracked, &g_hj_ctx[hand], &o);
+    if (ok && g_hj_ctx[hand].firm_pinch) {      // what the game is told, for the log
+        static double since[2];
+        static int on[2];
+        int now_on = (int)(o.pinch_bits >> 1 & 1);
+        if (now_on != on[hand]) {
+            fprintf(stderr, "  [hands] %.3f %s pinch %s after %.2f s\n", now_s, hand ? "right" : "left",
+                    now_on ? "on" : "off", since[hand] > 0 ? now_s - since[hand] : 0.0);
+            on[hand] = now_on;
+            since[hand] = now_s;
+        }
+    }
     if (ok) {
         // A jump no hand makes: more than 12 cm from one published frame to the
         // next (several metres a second). Hands crossing or covering each other
@@ -6085,9 +6110,27 @@ void kl_ovrp_set_hand_joints(int hand, int state, const float *xf, uint32_t trac
         float sh[3] = { h.px - fz * side - fx * 0.05f, h.py - 0.25f, h.pz + fx * side - fz * 0.05f };
         kl_hand_xf ptr;
         kl_hands_pointer(j, sh, &ptr);
+        // KL_OVRP_HANDS_STEADY=1: wrist, fingers and ray through a One Euro filter
+        // instead (kl_hands_steady). Default on for Puzzling Places' Meta build,
+        // which draws the hand and carries a piece at its thumb tip: ARKit's
+        // frame-to-frame tremble showed as a hand that jumped about.
+        static int steady = -1;
+        if (steady < 0) {
+            const char *t = kl_driver_target_name();
+            steady = kl_env_on("KL_OVRP_HANDS_STEADY", t && !strcmp(t, "x3931148300302917"));
+        }
         static kl_hand_xf sm[2];
         static int have_sm[2];
-        if (have_sm[hand]) {
+        if (steady) {
+            static kl_hands_smooth st[2];
+            static double st_t[2];
+            double t = kl_ovrp_predicted_display_time();
+            if (!prev.tracked) st[hand].on = 0;
+            float dt = (float)(t - st_t[hand]);
+            kl_hands_steady(&st[hand], &o, &ptr, dt > 0 ? dt : 1.0f / 90);
+            st_t[hand] = t;
+            sm[hand] = ptr;
+        } else if (have_sm[hand]) {
             float mx = ptr.p[0] - sm[hand].p[0], my = ptr.p[1] - sm[hand].p[1], mz = ptr.p[2] - sm[hand].p[2];
             float move = sqrtf(mx * mx + my * my + mz * mz);       // metres this frame
             float a = 0.25f + move / 0.01f;                        // 1 cm a frame: no smoothing
@@ -9097,6 +9140,23 @@ static int klovrp_enq_retire(void) {
 static void klovrp_record_overlays(const void *layer_submits, int count) {    const ovrp_layer_submit *const *list = layer_submits;
     kl_ovrp_overlay tmp[KLOVRP_MAX_LAYERS];
     int n = 0;
+    // KL_OVRP_LAYER_UNDER_EYE=1: a quad listed BEFORE the eye layer lies under it,
+    // as on a Quest, seen through the hole the guest left in the eye picture. Only
+    // while the eye submit says its alpha is inverse, which Unreal's Oculus plugin
+    // sets when there are layers under it. Default on for Puzzling Places' Meta
+    // build (x3931148300302917): its title menu is such a quad, and drawn over the
+    // picture it covered the pointer and the hands. Elsewhere every quad stays on top.
+    static int under_on = -1;
+    if (under_on < 0) {
+        const char *t = kl_driver_target_name();
+        under_on = kl_env_on("KL_OVRP_LAYER_UNDER_EYE", t && !strcmp(t, "x3931148300302917"));
+    }
+    int eye_at = -1;
+    for (int i = 0; under_on && list && i < count && eye_at < 0; i++) {
+        struct klovrp_layer *l = list[i] ? klovrp_layer(list[i]->layer_id) : NULL;
+        if (l && l->is_eye) eye_at = (list[i]->submit_flags & 0x10) ? i : -2;
+        if (eye_at == -2) break;
+    }
     for (int i = 0; list && i < count && n < KLOVRP_MAX_LAYERS; i++) {
         const ovrp_layer_submit *s = list[i];
         if (!s) continue;
@@ -9183,6 +9243,16 @@ static void klovrp_record_overlays(const void *layer_submits, int count) {    co
         memcpy(o->pose, s->pose, sizeof o->pose);
         o->flags       = s->submit_flags;
         o->head_locked = klovrp_head_locked_flags(s->submit_flags);
+        o->under_eye   = i < eye_at;
+        {
+            static int said[64];
+            int *was = &said[(unsigned)effective_id % 64u], now = 1 + o->under_eye;
+            if (under_on && *was != now) {
+                *was = now;
+                fprintf(stderr, "  [ovrp] layer %d (%d of %d) lies %s the eye layer\n",
+                        effective_id, i + 1, count, o->under_eye ? "UNDER" : "over");
+            }
+        }
         // An OVRPlugin layer's storage is the guest's own, and which way up it
         // is follows from the API it rendered with — the same question, and the
         // same answer, as the eye textures beside it. Only the Vulkan path
@@ -9490,7 +9560,11 @@ static int klovrp_pt_on(void) {
                                                     // mode; refused ("Insight Passthrough
                                                     // ... Failure_Unsupported"), it showed
                                                     // black instead of the room.
-                                                    !strcmp(t, "x8142055429181651")));
+                                                    !strcmp(t, "x8142055429181651") ||
+                                                    // Puzzling Places' Meta build has a
+                                                    // passthrough mode; asked for by the
+                                                    // owner (2026-12-28).
+                                                    !strcmp(t, "x3931148300302917")));
         if (on)
             fprintf(stderr, "  [ovrp] passthrough: offered to the guest — the room shows "
                             "through the eye picture while it submits a passthrough layer\n");
@@ -13294,13 +13368,14 @@ static int32_t klovrp_hand_unsupported(void) { return OVRP_FAIL_UNSUPPORTED; }
 // Cubism (x2264524423619421) polls it every frame and picks hands or controllers
 // from this answer alone, so for it the answer is the current input: with the
 // system setting it would never go back to a controller that is picked up.
+// Puzzling Places' Meta build (x3931148300302917) gets the same answer.
 static int32_t klovrp_GetHandTrackingEnabled(int *out) {
     ovrp_hit("ovrp_GetHandTrackingEnabled");
     if (!out) return OVRP_FAIL_INVALID_PARAM;
     static int current = -1;
     if (current < 0) {
         const char *t = kl_driver_target_name();
-        if (t) current = !strcmp(t, "x2264524423619421");
+        if (t) current = !strcmp(t, "x2264524423619421") || !strcmp(t, "x3931148300302917");
     }
     *out = current > 0 ? klovrp_hands_mode() : klovrp_hands_title();
     return OVRP_SUCCESS;
@@ -13530,11 +13605,28 @@ static int32_t klovrp_GetSkeleton(int type, void *out) {
     return klovrp_skeleton_fill("ovrp_GetSkeleton", type, out, 24);
 }
 
-// ovrp_GetMesh: the hand's skinned mesh. Not made here (no mesh of our own yet);
-// refused like before, said once so a guest that needs it shows in the log.
+// ovrp_GetMesh(ovrpMeshType, ovrpMesh *): the hand's skinned mesh, 0x31cec bytes
+// (kl_ovr_mesh). KL_OVRP_HAND_MESH=1 answers with one generated round our own
+// skeleton (kl_hands_mesh). On by default for Puzzling Places' Meta build
+// (x3931148300302917): Unreal's hand component has no bones without a mesh, and
+// the game measures its pinch-and-pull from the thumb tip bone, so a refusal
+// left invisible hands and a pull that never moved. Every other guest is refused
+// as before, said once so one that needs it shows in the log.
 static int32_t klovrp_GetMesh(int type, void *out) {
     ovrp_hit("ovrp_GetMesh");
-    (void)out;
+    static int on = -1;
+    if (on < 0) {
+        const char *t = kl_driver_target_name();
+        on = klovrp_hands_title() && kl_env_on("KL_OVRP_HAND_MESH", t && !strcmp(t, "x3931148300302917"));
+    }
+    if (on && (unsigned)type <= 1) {
+        if (!out) return OVRP_FAIL_INVALID_PARAM;
+        if (kl_hands_mesh(type, out)) {
+            fprintf(stderr, "  [hands] guest asked for the %s hand mesh: %u vertices, %u triangles of our own\n",
+                    type ? "right" : "left", ((kl_ovr_mesh *)out)->nv, ((kl_ovr_mesh *)out)->ni / 3);
+            return OVRP_SUCCESS;
+        }
+    }
     static int said;
     if (klovrp_hands_title() && !said++)
         fprintf(stderr, "  [hands] guest asked for the hand mesh (type %d) — refused, none here\n", type);

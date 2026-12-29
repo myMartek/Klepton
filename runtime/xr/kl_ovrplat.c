@@ -362,8 +362,23 @@ static int plat_is_langpack_select(const char *name) {
            strcmp(name, "ovr_AssetFileDownloadResult_GetFilepath") == 0;
 }
 
+// ovr_PurchaseArray_HasNextPage is the native SDK's spelling of
+// ovr_PurchaseArray_GetNextUrl above: is there more of the list just read?
+// Puzzling Places' Meta build (x3931148300302917, UE 5.4.4) asks it on the
+// empty answer to ovr_IAP_GetViewerPurchases, and the refusal ended the run on
+// a black screen (on device, 2026-12-28). For that title only, and only for a
+// list handed out here (klplat_PurchaseArray_HasNextPage): it adds no purchase.
+// ovr_IAP_GetNextPurchaseArrayPage and every delivery call stay refused.
+static int plat_is_purchase_paging(const char *name) {
+    extern const char *kl_driver_target_name(void);
+    const char *t = kl_driver_target_name();
+    return t && strcmp(t, "x3931148300302917") == 0 &&
+           strcmp(name, "ovr_PurchaseArray_HasNextPage") == 0;
+}
+
 static int plat_is_drm(const char *name) {
     if (plat_is_absent_ok(name)) return 0;
+    if (plat_is_purchase_paging(name)) return 0;
     if (plat_is_iap_catalog(name)) return 0;
     if (plat_is_iap_owned_query(name)) return 0;
     if (plat_is_checkout(name)) return 0;
@@ -1731,13 +1746,33 @@ static int klplat_scan_delivered(void) {
 // and again when an owned add-on is to be mounted. Its paks are asset files in
 // the OBB directory too, so the answer is the same one: what is there, as
 // installed — never "available", so it asks for no download.
-// Default on for those two; the switch overrides.
+//
+// Puzzling Places' Meta build (x3931148300302917): every puzzle is an asset
+// file of its own, `<name>_Motif.obb` (a pak by content). The game takes each
+// pack's path from this list; it finds the installed ones itself, by scanning
+// the OBB directory at start (KL_FS_EXT_DATA_PATH in kl_libc.c). Only those files
+// count there, each at the path the guest spells (klplat_guest_spelling).
+// Default on for those three; the switch overrides.
+static int klplat_motif_title(void) {
+    const char *t = kl_driver_target_name();
+    return t && strcmp(t, "x3931148300302917") == 0;
+}
+static int klplat_obb_asset_name(const char *name) {
+    if (klplat_motif_title()) {
+        static const char suf[] = "_Motif.obb";
+        size_t n = strlen(name), sl = sizeof suf - 1;
+        return n > sl && strcmp(name + n - sl, suf) == 0;
+    }
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcmp(dot, ".pak") || !strcmp(dot, ".utoc") || !strcmp(dot, ".ucas"));
+}
 static int klplat_obb_assets_on(void) {
     static int on = -1;
     if (on < 0) {
         const char *t = kl_driver_target_name();
         on = kl_env_on("KL_PLAT_OBB_ASSETS", t && (strcmp(t, "x3484270071659289") == 0 ||
-                                                   strcmp(t, "x6963344583787383") == 0));
+                                                   strcmp(t, "x6963344583787383") == 0 ||
+                                                   klplat_motif_title()));
     }
     return on;
 }
@@ -1750,8 +1785,7 @@ static int klplat_scan_obb_assets(void) {
     int added = 0;
     struct dirent *e;
     while ((e = readdir(d)) && g_ncourses < KLPLAT_COURSE_MAX) {
-        const char *dot = strrchr(e->d_name, '.');
-        if (!dot || (strcmp(dot, ".pak") && strcmp(dot, ".utoc") && strcmp(dot, ".ucas"))) continue;
+        if (!klplat_obb_asset_name(e->d_name)) continue;
         int have = 0;
         for (int i = 0; i < g_ncourses; i++)
             if (strcmp(g_courses[i].prefix, e->d_name) == 0) { have = 1; break; }
@@ -1762,6 +1796,7 @@ static int klplat_scan_obb_assets(void) {
         if (pw < 0 || (size_t)pw >= sizeof c->path) continue;
         struct stat st;
         if (stat(c->path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
+        if (klplat_motif_title()) klplat_guest_spelling(c->path, sizeof c->path);
         snprintf(c->prefix, sizeof c->prefix, "%s", e->d_name);
         c->id = klplat_fnv(e->d_name) >> 12;      // fits the 53 bits a script-side number keeps
         if (!c->id) c->id = 1;
@@ -2181,6 +2216,13 @@ static uint64_t klplat_PurchaseArray_GetSize(const klplat_msg *m) {
     plat_hit("ovr_PurchaseArray_GetSize");
     if (!m || m->kind != KLPLAT_KIND_PURCHASES || m->payload < 0) return 0;
     return (uint64_t)m->payload;
+}
+// Every purchase list handed out is the whole list, so it has no next page. Any
+// other handle is not ours to answer for and is refused as before.
+static uint64_t klplat_PurchaseArray_HasNextPage(const klplat_msg *m) {
+    if (!m || m->kind != KLPLAT_KIND_PURCHASES) return klplat_drm("ovr_PurchaseArray_HasNextPage");
+    plat_hit("ovr_PurchaseArray_HasNextPage");
+    return 0;
 }
 static void *klplat_PurchaseArray_GetElement(const klplat_msg *m, int index) {
     plat_hit("ovr_PurchaseArray_GetElement");
@@ -3684,6 +3726,7 @@ static const struct { const char *name; void *fn; } g_plat_impl[] = {
     {"ovr_Message_GetPurchaseArray",           (void *)klplat_Message_GetPurchaseArray},
     {"ovr_PurchaseArray_GetSize",              (void *)klplat_PurchaseArray_GetSize},
     {"ovr_PurchaseArray_GetElement",           (void *)klplat_PurchaseArray_GetElement},
+    {"ovr_PurchaseArray_HasNextPage",          (void *)klplat_PurchaseArray_HasNextPage},   // plat_is_purchase_paging
     {"ovr_Purchase_GetSKU",                    (void *)klplat_Purchase_GetSKU},
     {"ovr_Purchase_GetSKU_Native",             (void *)klplat_Purchase_GetSKU},
     {"ovr_Purchase_GetPurchaseID",             (void *)klplat_Purchase_GetPurchaseID},
