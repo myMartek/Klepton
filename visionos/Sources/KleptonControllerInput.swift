@@ -84,6 +84,12 @@ struct KleptonPoseSmoother {
         return 1 / (1 + tau / dt)
     }
 
+    /// How far (0...1) an opening finger is to follow the raw sample: 0 while the raw distance
+    /// is at most 1.5 mm ahead of the smoothed one (noise, or closing), 1 from 3.5 mm.
+    static func opening(raw: Float, smoothed: Float) -> Float {
+        min(1, max(0, (raw - smoothed - 0.0015) / 0.002))
+    }
+
     /// The smoothed pose at `time`. A gap over 0.1 s (a hand lost) starts again from the sample.
     mutating func filter(position p: SIMD3<Float>, orientation raw: simd_quatf, at time: Double) -> (SIMD3<Float>, simd_quatf) {
         guard let prev = last, time > prev.time, time - prev.time < 0.1,

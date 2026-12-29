@@ -5134,8 +5134,9 @@ conversion on synthetic hands.
 - `KL_OVRP_HANDS=0|1` — hand tracking for this guest. Default on for Elixir
   (`x3793077684043441`), Angry Birds VR: Isle of Pigs (`x2718606324833775`),
   Space Atlas VR (`x8016534201745429`), Cubism (`x2264524423619421`) and the Meta
-  build of Puzzling Places (`x3931148300302917`), off everywhere else. A tracked Sense controller comes first: while one is
-  there it is the input, without one the hands take over.
+  build of Puzzling Places (`x3931148300302917`), off everywhere else. A tracked
+  Sense controller comes first: while one is there it is the input, without one
+  the hands take over.
 - `KL_OVRP_HANDS_FIRM_PINCH=0|1` — a pinch lets go only on a clear, lasting opening
   of the fingers, is not ended by the other fingers curling in, and reads as strength
   1 while on. Default on for `x3931148300302917` (a flicker was its double pinch, the
@@ -5163,16 +5164,21 @@ conversion on synthetic hands.
   elsewhere.
 - `KL_OVRP_HANDS_CURL=<gain>` — every finger bend times this (default 1). 1.3
   made claws of a relaxed hand in Angry Birds; the fist assist replaced it.
-- `KL_HAND_SMOOTH=0` — no One Euro filter on the wrist in Surreal's hands mode
-  (the only place it runs; `KleptonPoseSmoother`, see `docs/SURREAL.md`).
-- `KL_HAND_SMOOTH_MIN=<Hz>` — its cutoff for a still hand, position and rotation
-  (default 1). `KL_HAND_SMOOTH_BETA=<Hz per m/s>` — how fast the position cutoff
-  rises with speed (default 8).
+- `KL_HAND_SMOOTH=0` — no One Euro filter on tracked hands. It runs on the wrist
+  in Surreal's hands mode (`KleptonPoseSmoother`, see `docs/SURREAL.md`), and on
+  the wrist and every finger joint for Cubism (`x2264524423619421`), where a
+  finger that opens follows ARKit's directly, so a piece is let go at once.
+- `KL_HAND_SMOOTH_MIN=<Hz>` — the wrist's cutoff for a still hand, position and
+  rotation (default 1, Cubism 1.5). `KL_HAND_SMOOTH_BETA=<Hz per m/s>` — how fast
+  the position cutoff rises with speed (default 8, Cubism 15).
 - Pinch (no switch): 1 at 3 cm thumb-to-fingertip, 0 at 5.5 cm (ARKit's tips
   sit inside the pads); on from 0.8, off below 0.3 for three frames; a fist (two
   of middle/ring/little tips within 4.5 cm of their knuckle) reports no pinch.
   A wrist that jumps more than 12 cm in one frame is held for up to 8 frames
   (hands covering each other); the pointer ray is smoothed by speed.
+- Cubism's rule for letting go of a piece with a hand is the guest patch
+  `cubism-release` (`KL_GUEST_PATCH_OFF=cubism-release` at the build leaves it as
+  shipped).
 - `KL_OVRP_HANDS_HOLD_MS=<ms>` — a hand ARKit loses for this long stays where
   it was, tracked (default 250).
 - `KL_OVRP_FAKE_HANDS=1` — Mac host runs: made-up hands in front of the head,

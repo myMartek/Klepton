@@ -482,23 +482,39 @@ final class KleptonControllers {
     }
 
     /// The wrist the hand's pose (and its OVR skeleton) hang from, One-Euro smoothed while
-    /// Surreal's hands mode is on (nil otherwise: the raw anchor). The predicted ARKit wrist
+    /// Surreal's hands mode is on and always for Cubism (nil otherwise: the raw anchor). The predicted ARKit wrist
     /// shook the hands in Half-Life: Alyx (2026-10-29). KL_HAND_SMOOTH=0 turns it off;
     /// KL_HAND_SMOOTH_MIN (Hz) and KL_HAND_SMOOTH_BETA tune it.
     private var smoothedWrist: [simd_float4x4?] = [nil, nil]
     private var wristSmoother: [KleptonPoseSmoother] = {
         var s = KleptonPoseSmoother()
+        if smoothHandsTitle { s.minCutoff = 1.5; s.rotMinCutoff = 1.5; s.beta = 15; s.rotBeta = 3 }
         let env = ProcessInfo.processInfo.environment
         if let v = env["KL_HAND_SMOOTH_MIN"].flatMap(Float.init), v > 0 { s.minCutoff = v; s.rotMinCutoff = v }
         if let v = env["KL_HAND_SMOOTH_BETA"].flatMap(Float.init), v >= 0 { s.beta = v }
         return [s, s]
     }()
-    private static let handSmoothing = ProcessInfo.processInfo.environment["KL_HAND_SMOOTH"] != "0"
+    private static let handSmoothing: Bool = {
+        let on = ProcessInfo.processInfo.environment["KL_HAND_SMOOTH"] != "0"
+        if smoothHandsTitle { NSLog("[hands] smoothing of wrist and fingers \(on ? "on" : "off") (KL_HAND_SMOOTH=0 turns it off)") }
+        return on
+    }()
+
+    /// Cubism: bare hands move small pieces close to the eyes, and the predicted ARKit
+    /// wrist and fingers, passed on as they come, looked jittery. The wrist is smoothed
+    /// as in Surreal's hands mode, but follows faster, and so is each joint on the hand.
+    private static let smoothHandsTitle = klTargetName() == "x2264524423619421"
+    private var jointSmoother: [[KleptonPoseSmoother]] = {
+        var s = KleptonPoseSmoother()
+        s.minCutoff = 2; s.rotMinCutoff = 2; s.beta = 30; s.rotBeta = 3
+        return [[KleptonPoseSmoother]](repeating: [KleptonPoseSmoother](repeating: s, count: 27), count: 2)
+    }()
 
     private func smoothWrists(leftHand: HandAnchor?, rightHand: HandAnchor?, at time: TimeInterval) {
         for hand in 0...1 {
             let anchor = hand == 0 ? leftHand : rightHand
-            guard usesSurrealSDK, surrealHandsMode, Self.handSmoothing, let anchor, anchor.isTracked else {
+            guard Self.smoothHandsTitle || (usesSurrealSDK && surrealHandsMode),
+                  Self.handSmoothing, let anchor, anchor.isTracked else {
                 smoothedWrist[hand] = nil; wristSmoother[hand].reset(); continue
             }
             let m = anchor.originFromAnchorTransform
@@ -2828,7 +2844,7 @@ final class KleptonControllers {
                 let holds = Self.controllerMustBeHeld
                     ? controllerInHand(hand, anchor: handAnchor, controller: accPose?.0, input: st)
                     : accPose != nil || st.fromController
-                publishJoints(hand: hand, anchor: handAnchor, holdsController: holds)
+                publishJoints(hand: hand, anchor: handAnchor, holdsController: holds, at: presentationTime)
             }
             #if KL_MACHO_GUEST
             // Minecraft: whether this hand's input comes from the hand alone is
@@ -3012,6 +3028,49 @@ final class KleptonControllers {
         .forearmWrist, .forearmArm,
     ]
     private var jointBuf = [Float](repeating: 0, count: 27 * 7)
+    /// This frame's joints relative to the hand, before and after smoothing.
+    private var jointLocal = [simd_float4x4](repeating: matrix_identity_float4x4, count: 27)
+    private var jointRaw = [simd_float4x4](repeating: matrix_identity_float4x4, count: 27)
+
+    /// Cubism: smooths jointLocal in place, except that fingers which are opening follow
+    /// the real ones. Cubism lets go of a piece by the distance and bend of these bones,
+    /// and with the filter's lag on them releasing felt sticky.
+    private func smoothJointLocals(hand: Int, mask: UInt32, at time: TimeInterval) {
+        func point(_ m: simd_float4x4) -> SIMD3<Float> { SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z) }
+        func turn(_ m: simd_float4x4) -> simd_quatf {
+            let c = m.columns
+            return simd_quatf(simd_float3x3(SIMD3(c.0.x, c.0.y, c.0.z), SIMD3(c.1.x, c.1.y, c.1.z),
+                                            SIMD3(c.2.x, c.2.y, c.2.z)))
+        }
+        func place(_ p: SIMD3<Float>, _ q: simd_quatf) -> simd_float4x4 {
+            var m = simd_float4x4(q); m.columns.3 = SIMD4(p, 1); return m
+        }
+        for i in 0..<27 where mask >> UInt32(i) & 1 != 0 {
+            jointRaw[i] = jointLocal[i]
+            let (p, q) = jointSmoother[hand][i].filter(position: point(jointRaw[i]), orientation: turn(jointRaw[i]), at: time)
+            jointLocal[i] = place(p, q)
+        }
+        // jointOrder: the thumb is 1...4, then five joints a finger, each ending in its tip.
+        let tips = [4, 9, 14, 19, 24]
+        guard tips.allSatisfy({ mask >> UInt32($0) & 1 != 0 }) else { return }
+        let raw = tips.map { point(jointRaw[$0]) }, smooth = tips.map { point(jointLocal[$0]) }
+        var follow = [Float](repeating: 0, count: 5)
+        for f in 1..<5 {
+            let apart = KleptonPoseSmoother.opening(raw: simd_distance(raw[f], raw[0]),
+                                                    smoothed: simd_distance(smooth[f], smooth[0]))
+            // Uncurling: the tip moves away from the wrist, the origin here.
+            let uncurl = KleptonPoseSmoother.opening(raw: simd_length(raw[f]), smoothed: simd_length(smooth[f]))
+            follow[f] = max(apart, uncurl)
+            if f <= 2 { follow[0] = max(follow[0], apart) }     // the fingers a thumb pinches with
+        }
+        for f in 0..<5 where follow[f] > 0 {
+            for i in (f == 0 ? 1 : f * 5)...tips[f] where mask >> UInt32(i) & 1 != 0 {
+                let p = point(jointLocal[i]), q = turn(jointLocal[i])
+                jointLocal[i] = place(p + (point(jointRaw[i]) - p) * follow[f],
+                                      simd_slerp(q, turn(jointRaw[i]), follow[f]))
+            }
+        }
+    }
     /// Each joint's last seen transform relative to its hand, per hand.
     private var lastJointLocal = [[simd_float4x4?]](repeating: [simd_float4x4?](repeating: nil, count: 27),
                                                     count: 2)
@@ -3072,7 +3131,8 @@ final class KleptonControllers {
     /// One hand's joints to kl_ovrp, in the world the controller poses use
     /// (ARKit's, with the app's recentre), predicted like them: the anchor was
     /// asked for at the presentation time.
-    private func publishJoints(hand: Int, anchor: HandAnchor?, holdsController: Bool) {
+    private func publishJoints(hand: Int, anchor: HandAnchor?, holdsController: Bool,
+                               at time: TimeInterval) {
         noteJointStats()
         // Controllers first (the owner's choice for Angry Birds, 2026-10-24):
         // while a Sense controller is tracked for this hand, it is the input.
@@ -3086,8 +3146,9 @@ final class KleptonControllers {
             return
         }
         jointStats[hand].seen += 1
-        // The same smoothed wrist as the hand's pose in Surreal's hands mode, so the
-        // fingers stay on the hand; the raw anchor otherwise.
+        // The same smoothed wrist as the hand's pose (Surreal's hands mode, Cubism), so
+        // the fingers stay on the hand; the raw anchor otherwise.
+        let smoothJoints = Self.smoothHandsTitle && Self.handSmoothing
         let world = trackingRebase * (smoothedWrist[hand] ?? anchor.originFromAnchorTransform)
         var mask: UInt32 = 0
         for (i, name) in Self.jointOrder.enumerated() {
@@ -3118,7 +3179,11 @@ final class KleptonControllers {
             } else {
                 jointStats[hand].missing += 1
             }
-            let m = world * local
+            jointLocal[i] = local
+        }
+        if smoothJoints { smoothJointLocals(hand: hand, mask: mask, at: time) }
+        for i in 0..<Self.jointOrder.count {
+            let m = world * jointLocal[i]
             let q = simd_quatf(simd_float3x3(SIMD3(m.columns.0.x, m.columns.0.y, m.columns.0.z),
                                              SIMD3(m.columns.1.x, m.columns.1.y, m.columns.1.z),
                                              SIMD3(m.columns.2.x, m.columns.2.y, m.columns.2.z)))
