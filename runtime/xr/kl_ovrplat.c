@@ -1638,7 +1638,9 @@ static int klplat_iap_confirmed(void) {
         const char *t = kl_driver_target_name();
         on = kl_env_on("KL_PLAT_IAP_CONFIRMED", t && (strcmp(t, "x6963344583787383") == 0 ||
                                                     // BODYCOMBAT: its add-ons follow the purchase list
-                                                    strcmp(t, "x4015163475201433") == 0));
+                                                    strcmp(t, "x4015163475201433") == 0 ||
+                                                    // RC Pilot Trainer: its aircraft follow the purchase list
+                                                    strcmp(t, "x8142055429181651") == 0));
     }
     return on;
 }

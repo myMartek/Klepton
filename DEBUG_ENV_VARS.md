@@ -122,7 +122,8 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   `ovr_IAP_GetViewerPurchases` with the SKUs in `klepton-entitlements.txt`,
   as they are — the purchases the store confirmed, written on the Mac. For a
   title that unlocks its add-ons on the purchase list alone; with no file the
-  list is empty. Default on for Maestro (`x6963344583787383`) alone.
+  list is empty. Default on for Maestro (`x6963344583787383`), BODYCOMBAT
+  (`x4015163475201433`) and RC Pilot Trainer (`x8142055429181651`).
 - `KL_PLAT_OBB_ASSETS=0|1` — (`runtime/xr/kl_ovrplat.c`) report the loose
   container files in the OBB directory (`*.pak`, `*.utoc`, `*.ucas`) to
   `ovr_AssetFile_GetList` as installed asset files. They are the store's asset
