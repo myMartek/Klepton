@@ -219,6 +219,20 @@ static int plat_is_checkout(const char *name) {
     return strcmp(name, "ovr_IAP_LaunchCheckoutFlow") == 0;
 }
 
+// ovr_AssetFile_DeleteById, for Maestro (x6963344583787383) alone, whose content
+// files are listed as asset files (klplat_obb_assets_on). It is answered with an
+// ERROR completion and the file stays: a failed delete delivers nothing and
+// unlocks nothing. Maestro calls it at start for an installed add-on pak that is not among the
+// viewer's purchases, and the refusal ended the run at the splash screen.
+// Exact name: download, purchase and consume calls still refuse.
+static int klplat_obb_assets_on(void);
+static int plat_is_asset_delete(const char *name) {
+    extern const char *kl_driver_target_name(void);
+    const char *t = kl_driver_target_name();
+    return t && strcmp(t, "x6963344583787383") == 0 &&
+           strcmp(name, "ovr_AssetFile_DeleteById") == 0 && klplat_obb_assets_on();
+}
+
 // A base game's own LANGUAGE PACKS, for the one target measured to need them.
 //
 // batman (Batman: Arkham Shadow) ships its voice-over as one OBB per locale and
@@ -382,6 +396,7 @@ static int plat_is_drm(const char *name) {
     if (plat_is_iap_catalog(name)) return 0;
     if (plat_is_iap_owned_query(name)) return 0;
     if (plat_is_checkout(name)) return 0;
+    if (plat_is_asset_delete(name)) return 0;
     if (plat_is_course_record(name)) return 0;
     if (plat_is_langpack_status(name)) return 0;
     if (plat_is_langpack_select(name)) return 0;
@@ -497,6 +512,8 @@ static uint64_t klplat_called(const char *name) {
 #define KLPLAT_MSG_USER_PROOF      0x22810483u  // .User_GetUserProof (BRINK Traveler's
                                                 //   global-metadata, beside GetLoggedInUser's)
 #define KLPLAT_MSG_IAP_CHECKOUT    0x3F9B0D0Du  // .IAP_LaunchCheckoutFlow (KL_PROBE_ENUM, 1.28)
+#define KLPLAT_MSG_ASSET_DELETE_ID 0x5AE8CD52u  // .AssetFile_DeleteById (not yet read from a guest;
+                                                //   the completion is matched by request id)
 #define KLPLAT_MSG_APP_CANCEL_DL   0x7C2060DEu  // .Application_CancelAppDownload (Cave Crave's
                                                 //   global-metadata, beside GetVersion's)
 // Walkabout's own Message.MessageType values, read from its global-metadata
@@ -851,6 +868,13 @@ static uint64_t klplat_IAP_LaunchCheckoutFlow(const char *sku) {
     fprintf(stderr, "  [plat] checkout asked for SKU '%s' — no store on this host, "
                     "answering with an error\n", sku ? sku : "");
     return klplat_request_err("ovr_IAP_LaunchCheckoutFlow", KLPLAT_MSG_IAP_CHECKOUT);
+}
+// See plat_is_asset_delete. Nothing is removed from disk.
+static uint64_t klplat_AssetFile_DeleteById(uint64_t id) {
+    plat_hit("ovr_AssetFile_DeleteById");
+    fprintf(stderr, "  [plat] delete asked for asset file %llu — file kept, "
+                    "answering with an error\n", (unsigned long long)id);
+    return klplat_request_err("ovr_AssetFile_DeleteById", KLPLAT_MSG_ASSET_DELETE_ID);
 }
 
 // ---- language-pack status, continued ---------------------------------------
@@ -1752,6 +1776,10 @@ static int klplat_scan_delivered(void) {
 // pack's path from this list; it finds the installed ones itself, by scanning
 // the OBB directory at start (KL_FS_EXT_DATA_PATH in kl_libc.c). Only those files
 // count there, each at the path the guest spells (klplat_guest_spelling).
+//
+// Without a confirmed purchase Maestro's list stays empty: it deletes a listed
+// add-on that was not bought, and the store can deliver such a pak all the same
+// (0.0.403).
 // Default on for those three; the switch overrides.
 static int klplat_motif_title(void) {
     const char *t = kl_driver_target_name();
@@ -1779,6 +1807,13 @@ static int klplat_obb_assets_on(void) {
 
 static int klplat_scan_obb_assets(void) {
     if (!klplat_obb_assets_on()) return g_ncourses;
+    if (klplat_iap_confirmed() && g_nowned == 0) {
+        static int once;
+        if (!once++)
+            fprintf(stderr, "  [plat] no confirmed add-on purchase: content files in the "
+                            "OBB directory are not listed\n");
+        return g_ncourses;
+    }
     const char *dir = kl_jni_obb_dir();
     DIR *d = dir && dir[0] ? opendir(dir) : NULL;
     if (!d) return g_ncourses;
@@ -3649,6 +3684,7 @@ static const char *klplat_MessageType_ToString(uint32_t type) {
     case KLPLAT_MSG_LEADERBOARD_WRITE_ENTRY_SM: return "ovrMessage_Leaderboard_WriteEntryWithSupplementaryMetric";
     case KLPLAT_MSG_IAP_PURCHASES:          return "ovrMessage_IAP_GetViewerPurchases";
     case KLPLAT_MSG_IAP_PRODUCTS:           return "ovrMessage_IAP_GetProductsBySKU";
+    case KLPLAT_MSG_ASSET_DELETE_ID:        return "ovrMessage_AssetFile_DeleteById";
     default:                                return "ovrMessage_Unknown";
     }
 }
@@ -3818,6 +3854,8 @@ static const struct { const char *name; void *fn; } g_plat_impl[] = {
     {"ovr_Error_GetMessage",      (void *)klplat_Error_GetMessage},
     {"ovr_Error_GetDisplayableMessage", (void *)klplat_Error_GetDisplayableMessage},
     {"ovr_IAP_LaunchCheckoutFlow", (void *)klplat_IAP_LaunchCheckoutFlow},
+    // Reached only where plat_is_asset_delete lets it through (klplat_sym).
+    {"ovr_AssetFile_DeleteById", (void *)klplat_AssetFile_DeleteById},
     // Language-pack status (batman). The AssetFile/AssetDetails names share the
     // course entries above and branch on plat_is_langpack_target(); these four
     // exist only for language packs.

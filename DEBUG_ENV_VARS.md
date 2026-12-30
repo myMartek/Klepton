@@ -131,7 +131,9 @@ C `getenv` checks) turns the knob on, the default is off, and the reader is the
   that is not there is not listed. Default on for `x3484270071659289`,
   Maestro (`x6963344583787383`) and Puzzling Places' Meta build
   (`x3931148300302917`), where the files are `*_Motif.obb` instead, one per
-  puzzle, reported at their `/sdcard/Android/obb/...` path.
+  puzzle, reported at their `/sdcard/Android/obb/...` path. For Maestro
+  nothing is listed while no purchase is confirmed: it deletes a listed add-on
+  that was not bought, and that delete is answered with an error.
 - `KL_GL_MSAA_MV=0|1` — (`runtime/gfx/kl_glfb.c`, `kl_glfb_multiview_ms`) make
   a guest's multisampled multiview attachment
   (`glFramebufferTextureMultisampleMultiviewOVR`) the real thing: both views are
