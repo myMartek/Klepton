@@ -4699,7 +4699,8 @@ below is also a row under Advanced > Test in a game's start window.
   `runtime/jni/kl_jni_fmod.c`.
 - `KL_AUDIO_ONE_OUTPUT=1` — `AudioManager.getDevices` shows the guest one
   output (the built-in speaker) instead of an empty list. **Default off, on for
-  Pistol Whip**; his fork answers one to every guest, because Meta's XR Audio
+  Pistol Whip, Mission: ISS and The Thrill of the Fight 2 (Steam, `x4884540`)**;
+  his fork answers one to every guest, because Meta's XR Audio
   sink for Wwise picks its output from that list. `runtime/jni/kl_jni_net.c`.
 - `KL_CROWN_SILENCE=0` — do not silence the output when the scene goes inactive
   or the compositor layer is torn down. **Default on**: the Digital Crown takes

@@ -383,9 +383,12 @@ static klj_val klj_AudioManager_getDevices(void *env, void *self, const klj_val 
     // device that is not a source). With the empty list the game was silent
     // from the first frame — music, voices, everything — and Training, which
     // waits for Mission Control to finish speaking, never let him move.
+    // The Thrill of the Fight 2 (Steam's Android build, x4884540) has the same
+    // sink and logs the same refusal over the empty list; it was silent.
     if (one < 0) one = kl_env_on("KL_AUDIO_ONE_OUTPUT",
                                  target && (strcmp(target, "x2104963472963790") == 0 ||
-                                            strcmp(target, "x2094303753986147") == 0));
+                                            strcmp(target, "x2094303753986147") == 0 ||
+                                            strcmp(target, "x4884540") == 0));
     if (one) {
         // Cached, so pinned (klj_host_cache, kl_jni.c): the first caller's
         // local frame would otherwise retire both, and every later caller got
