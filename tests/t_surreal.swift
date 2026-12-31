@@ -42,6 +42,29 @@ struct SurrealTests {
                "Without Surreal Touch support every build is Standard")
         expect(defaults.string(forKey: KleptonControllerMode.preferenceKey) == "standard",
                "A stored Surreal choice is put back to Standard where Surreal Touch is not available")
+        KleptonControllerMode.joycon.save(defaults: defaults)
+        expect(KleptonControllerMode.selected(defaults: UserDefaults(suiteName: suite)!, bundleDefault: "surreal") == .joycon,
+               "Joy-Con is a local choice that survives relaunch, like the others")
+        expect(KleptonControllerMode.selected(defaults: defaults, bundleDefault: nil, available: false) == .joycon
+               && defaults.string(forKey: KleptonControllerMode.preferenceKey) == "joycon",
+               "Joy-Con needs no Surreal Touch support and is kept where there is none")
+        expect(KleptonControllerMode.choices(available: true) == [.standard, .surreal, .joycon]
+               && KleptonControllerMode.choices(available: false) == [.standard, .joycon],
+               "The picker offers Joy-Con with and without Surreal Touch")
+        for name in ["KL_GAMEPAD_PINCH", "KL_GAMEPAD_LAYOUT", "KL_XR_HAND_TRACKING"] { unsetenv(name) }
+        KleptonControllerMode.standard.applyEnvironment()
+        KleptonControllerMode.surreal.applyEnvironment()
+        expect(getenv("KL_GAMEPAD_PINCH") == nil && getenv("KL_GAMEPAD_LAYOUT") == nil && getenv("KL_XR_HAND_TRACKING") == nil,
+               "Standard and Surreal leave the environment alone")
+        setenv("KL_XR_HAND_TRACKING", "1", 1)
+        KleptonControllerMode.joycon.applyEnvironment()
+        expect(String(cString: getenv("KL_GAMEPAD_PINCH")) == "0" && String(cString: getenv("KL_GAMEPAD_LAYOUT")) == "joycon",
+               "Joy-Con: no pinch-to-trigger with a gamepad connected, and the Joy-Con layout")
+        expect(String(cString: getenv("KL_XR_HAND_TRACKING")) == "1", "A value set on the launch line still wins")
+        for name in ["KL_GAMEPAD_PINCH", "KL_GAMEPAD_LAYOUT", "KL_XR_HAND_TRACKING"] { unsetenv(name) }
+        KleptonControllerMode.joycon.applyEnvironment()
+        expect(String(cString: getenv("KL_XR_HAND_TRACKING")) == "0", "Joy-Con: no finger joints offered to the game")
+        KleptonControllerMode.standard.save(defaults: defaults)
         expect(SurrealHand(name: "Surreal Touch L D5A8") == .left, "Left name with suffix")
         expect(SurrealHand(name: "surreal touch right 123") == .right, "Right identity")
         expect(SurrealHand(name: "Surreal Touch L R") == nil, "Ambiguous hands rejected")

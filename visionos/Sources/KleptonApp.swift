@@ -1523,6 +1523,7 @@ struct BootView: View {
         KLRun.shared.started = true
         // Before configure, which is where the runtime starts reading its
         // environment.
+        KleptonControllerMode.selected().applyEnvironment()
         klAlyxApply()
         // Bigscreen's folders from the Files app, before the guest lists Movies.
         KLBigscreenFolders.shared.applyAtBoot()
