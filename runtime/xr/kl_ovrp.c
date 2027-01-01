@@ -911,11 +911,25 @@ static uint64_t klovrp_UOX_OnSessionDestroy(uint64_t a)    { (void)a; ovrp_hit("
 // The app space is recorded: ovrp_GetAppSpace hands it back (first argument of
 // both forms in the real 1.203.0 plugin).
 static uint64_t g_uox_app_space;
+static int g_tracking_origin;          // 0 = eye level, until the guest says otherwise
+static void klovrp_uox_app_space(uint64_t space) {
+    g_uox_app_space = space;
+    // Battlemarked changes origin via Unity OpenXR, not the OVR setters.
+    // Reporting EyeLevel after LOCAL_FLOOR was selected led to a fresh
+    // app space every frame during play. Follow the selected space only.
+    const char *t = kl_driver_target_name();
+    if (!t || strcmp(t, "x7239148276178939")) return;
+    int origin = kl_openxr_tracking_origin(space);
+    if (origin >= 0 && origin != g_tracking_origin) {
+        g_tracking_origin = origin;
+        fprintf(stderr, "  [ovrp] Unity OpenXR tracking origin now %d\n", origin);
+    }
+}
 static uint64_t klovrp_UOX_OnAppSpaceChange(uint64_t a) {
-    ovrp_hit("ovrp_UnityOpenXR_OnAppSpaceChange"); g_uox_app_space = a; return 0;
+    ovrp_hit("ovrp_UnityOpenXR_OnAppSpaceChange"); klovrp_uox_app_space(a); return 0;
 }
 static uint64_t klovrp_UOX_OnAppSpaceChange2(uint64_t a, uint64_t f) {
-    (void)f; ovrp_hit("ovrp_UnityOpenXR_OnAppSpaceChange2"); g_uox_app_space = a; return 0;
+    (void)f; ovrp_hit("ovrp_UnityOpenXR_OnAppSpaceChange2"); klovrp_uox_app_space(a); return 0;
 }
 static uint64_t klovrp_UOX_OnSessionStateChange(uint64_t from, uint64_t to) {
     (void)from; (void)to; ovrp_hit("ovrp_UnityOpenXR_OnSessionStateChange"); return 0;
@@ -2706,7 +2720,6 @@ static uint64_t klovrp_GetTiledMultiResLevel(int* out) {
 // to sit at standing eye height above y=0, and an identity (y=0) head puts the
 // camera on the floor — the menu then renders above the view and the hands are
 // below the floor, out of frustum. Recorded here and read by the pose defaults.
-static int g_tracking_origin;          // 0 = eye level, until the guest says otherwise
 int kl_ovrp_tracking_origin(void) { return g_tracking_origin; }
 
 // --- where an EYE-LEVEL origin is ------------------------------------------

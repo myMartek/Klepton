@@ -2485,7 +2485,48 @@ static void unity_lod_bias(unsigned frame) {
     set(bias);
 }
 
+// Battlemarked 8.0.41833: Unity's AndroidVideoMedia stalls creating the
+// opening surface. Only finish the 10.7 s intro if the same sole player is
+// still unprepared at frame -1 past its duration, never during later play.
+static void battlemarked_intro(unsigned frame) {
+    extern const char *kl_driver_target_name(void);
+    const char *t = kl_driver_target_name();
+    if (!t || strcmp(t, "x7239148276178939") || !mprobe_init()) return;
+    static int32_t intro_id;
+    Il2CppClass *k = find_class("UnityEngine.Video", "VideoPlayer");
+    if (!k) return;
+    void *args[] = { il.type_get_object(il.class_get_type(k)) };
+    if (!args[0]) return;
+    Il2CppObject *players = invoke(find_method("UnityEngine", "Object", "FindObjectsOfType", 1),
+                                   args, "VideoPlayer census");
+    if (!players || il.array_length(players) != 1) return;
+    Il2CppObject *player = *(Il2CppObject **)((uint8_t *)players + ARR_DATA);
+    if (!player) return;
+    Il2CppObject *id = invoke_on(player, find_method("UnityEngine", "Object", "GetInstanceID", 0),
+                                  NULL, "GetInstanceID");
+    if (!id) return;
+    int32_t current = *(int32_t *)il.object_unbox(id);
+    const char *props[] = {"get_isPrepared", "get_isPlaying", "get_frame"};
+    for (int j = 0; j < 3; j++) {
+        Il2CppObject *v = invoke_on(player, il.class_get_method_from_name(k, props[j], 0),
+                                    NULL, props[j]);
+        if (!v || (j == 2 ? *(int64_t *)il.object_unbox(v) != -1 :
+                            *(uint8_t *)il.object_unbox(v) != 0)) return;
+    }
+    fprintf(stderr, "  [intro f%u] video player %d still waiting for surface\n", frame, current);
+    if (frame == 240) { intro_id = current; return; }
+    if (!intro_id || current != intro_id) return;
+    intro_id = 0;
+    const MethodInfo *end = find_method("UnityEngine.Video", "VideoPlayer",
+                                        "InvokeLoopPointReachedCallback_Internal", 1);
+    if (!end) return;
+    void *src[] = { player };
+    invoke(end, src, "Battlemarked intro end");
+    fprintf(stderr, "  [intro] requested end of stalled opening video\n");
+}
+
 void kl_mprobe_tick(unsigned frame) {
+    if (frame == 240 || frame == 1800) battlemarked_intro(frame);
     unity_lod_bias(frame);
     brink_look_pinch();
     brink_real_hands(frame);

@@ -1537,6 +1537,7 @@ static void *klm_AMediaCodec_createDecoderByType(const char *mime) {
     c->playback_backpressure=target && (!strcmp(target,"x2249318828413747") ||
                                         !strcmp(target,"x4015163475201433") ||
                                         !strcmp(target,"x2933720383334150") ||
+                                        !strcmp(target,"x7239148276178939") ||
                                         !strcmp(target,"x8057795767629913") ||
                                         !strcmp(target,"x7384113925001901") ||
                                         !strcmp(target,"x3652037328256745"));
