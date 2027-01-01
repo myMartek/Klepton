@@ -439,6 +439,8 @@ static int klgl_want_msrtt(void) {
                                      (t && (strcmp(t, "x9449316705178989") == 0 ||
                                             strcmp(t, "x6946182742093178") == 0 ||
                                             strcmp(t, "x4723352327707414") == 0 ||
+                                            /* Battlemarked: Unity 6 OpenXR reports incomplete eye framebuffers. */
+                                            strcmp(t, "x7239148276178939") == 0 ||
                                             strcmp(t, "x5437449896288644") == 0 ||
                                             /* PutterVR: incomplete SinglePassInstanced eye framebuffer. */
                                             strcmp(t, "x24782806838055701") == 0 ||

@@ -221,6 +221,8 @@ static klj_val klj_Handler_init(void *env, void *clazz, const klj_val *a, int n)
             const char *t = kl_driver_target_name();
             pin = kl_env_on("KL_JNI_PIN_LOOPER", t && (strcmp(t, "x4015163475201433") == 0 ||
                                                          strcmp(t, "x2933720383334150") == 0 ||
+                                                         /* Battlemarked: keep video setup on the HandlerThread. */
+                                                         strcmp(t, "x7239148276178939") == 0 ||
                                                          strcmp(t, "x3652037328256745") == 0));
         }
         klj_object *lo = klj_as_object(h->looper);

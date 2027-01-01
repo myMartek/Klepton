@@ -3067,6 +3067,21 @@ static klxr_space *klxr_space_of(void *h) {
     return s;
 }
 
+int kl_openxr_tracking_origin(uint64_t space) {
+    // Only inspect live handles from our own pool, never a foreign pointer.
+    for (int i = 0; i < KLXR_SPACE_MAX; i++) {
+        const klxr_space *s = &g_spaces[i];
+        if ((uintptr_t)s != space || s->magic != KLXR_MAGIC_SPACE) continue;
+        switch (s->reference_type) {
+            case KLXR_REF_SPACE_LOCAL:       return 0;  // EyeLevel
+            case KLXR_REF_SPACE_LOCAL_FLOOR: return 1;  // FloorLevel
+            case KLXR_REF_SPACE_STAGE:       return 2;  // Stage
+            default: return -1;
+        }
+    }
+    return -1;
+}
+
 static klxr_space *klxr_space_alloc(void) {
     for (int i = 0; i < KLXR_SPACE_MAX; i++)
         if (!g_spaces[i].magic) return &g_spaces[i];

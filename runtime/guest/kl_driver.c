@@ -157,6 +157,18 @@ static void kl_driver_env_defaults(const kl_target *t) {
         setenv("KL_GLFB_NO_INVALIDATE", "1", 0);
         fprintf(stderr, "  [klepton] Doctor Who: complete separate-eye shader adaptation\n");
     }
+    if (!strcmp(t->name, "x7239148276178939")) {
+        // Battlemarked's Meta XR feature looks up xrDiscoverSpacesMETA
+        // when Unity switches to floor tracking after the intro.
+        setenv("KL_XR_LOCAL_FLOOR", "1", 0);
+        setenv("KL_OVRP_SCENE_ROOM", "1", 0);
+        // Use ANGLE's native GLES level for Unity's multiview geometry.
+        // Keep vertex depth consistent across passes and recompile cached
+        // programs so they also get the invariant position declaration.
+        setenv("KL_GLES_VERSION", "3.0", 0);
+        setenv("KL_GLFB_INVARIANT", "1", 0);
+        setenv("KL_GLFB_PROGRAM_BINARY", "0", 0);
+    }
     if (!strcmp(t->name, "x8016534201745429")) {
         // Space Atlas VR resizes its GLES eyes during startup; the owner sees
         // the scene confined to the lower-left corner with guest foveation.

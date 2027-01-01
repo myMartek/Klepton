@@ -81,6 +81,9 @@ void kl_openxr_report(FILE *f);
 // the guest's XrInstance, XrSession and xrGetInstanceProcAddr to make OpenXR
 // calls of their own. Handles: 0 until both exist.
 int   kl_openxr_native_handles(uint64_t *instance, uint64_t *session);
+
+// OVRPlugin tracking origin for Unity's selected OpenXR space, or -1.
+int kl_openxr_tracking_origin(uint64_t space);
 void *kl_openxr_get_instance_proc_addr(void);
 
 // The reference-space algebra, checked with no session, no guest and no Steam
